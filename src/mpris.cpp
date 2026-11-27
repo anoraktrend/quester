@@ -327,6 +327,12 @@ void MprisPlayerAdaptor::OpenUri(const QString &uri)
     if (!url.isLocalFile()) {
         return;
     }
+    // Play the file if it is already in the library; otherwise add it first.
+    const QString path = url.toLocalFile();
+    if (const int existing = model->rowForPath(path); existing >= 0) {
+        engine->play(existing);
+        return;
+    }
     model->addFiles({url});
     engine->play(model->count() - 1);
 }

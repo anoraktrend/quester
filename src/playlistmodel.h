@@ -77,6 +77,21 @@ public:
     //! Removes every track from the library.
     Q_INVOKABLE void clear();
 
+    //! Local paths of all tracks (for session persistence).
+    Q_INVOKABLE QStringList paths() const;
+    //! Row of the track with the given local path, or -1.
+    Q_INVOKABLE int rowForPath(const QString &path) const;
+    Q_INVOKABLE QStringList titles() const;
+    Q_INVOKABLE QStringList artists() const;
+    Q_INVOKABLE QStringList albums() const;
+    Q_INVOKABLE QList<qlonglong> durationsMs() const;
+    //! Restores tracks with already-known metadata; files that still exist
+    //! are inserted without queuing them for scanning, so large libraries
+    //! reappear instantly. Missing files are skipped.
+    Q_INVOKABLE void restoreSession(const QStringList &paths, const QStringList &titles,
+                                    const QStringList &artists, const QStringList &albums,
+                                    const QList<qlonglong> &durationsMs);
+
     //! Used by CoverArtProvider; returns the embedded artwork of \p path.
     QImage coverFor(const QString &path) const;
     //! Used by AudioEngine and the MPRIS service; may return nullptr.
@@ -91,6 +106,7 @@ Q_SIGNALS:
 
 private:
     void enqueue(const QList<QUrl> &urls);
+    void insertTracks(const QList<Track *> &tracks);
     void pumpScanQueue();
     void finishScan(Track *track);
     void notifyTrackUpdated(Track *track, const QList<int> &roles);
@@ -99,6 +115,7 @@ private:
     int rowForTrack(const Track *track) const;
     static bool isSupportedSuffix(const QString &path);
     static QStringList supportedSuffixes();
+    static QString coverCacheFileFor(const QString &path);
 
     std::vector<std::unique_ptr<Track>> m_tracks;
     QHash<QString, Track *> m_byPath;

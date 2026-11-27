@@ -334,5 +334,10 @@ Kirigami.ApplicationWindow {
         }
     }
 
-    Component.onCompleted: playlistModel.scanDefaultMusicLocation()
+    Component.onCompleted: {
+        // Restore the last session first so saved tracks come before freshly
+        // scanned ones, then pick up anything new in the music folder.
+        audioEngine.restoreState();
+        playlistModel.scanDefaultMusicLocation();
+    }
 }

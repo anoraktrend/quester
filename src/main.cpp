@@ -27,7 +27,7 @@ int main(int argc, char *argv[])
 
     KAboutData aboutData(QStringLiteral("quester2"),
                          i18n("Quester 2"),
-                         QStringLiteral("2.0.0"),
+                         QStringLiteral("2.1.0"),
                          i18n("A lightweight native music player for the Plasma desktop"),
                          KAboutLicense::MIT);
     aboutData.addAuthor(i18n("The Quester 2 Contributors"));

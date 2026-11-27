@@ -4,18 +4,43 @@
 
 #include "coverartprovider.h"
 
-#include <QQmlEngine>
+#include <QCoreApplication>
 #include <QRandomGenerator>
+#include <QSettings>
 
 AudioEngine *AudioEngine::s_instance = nullptr;
 
 AudioEngine::AudioEngine(QObject *parent)
     : QObject(parent)
+    , m_bufferOutput(this)
     , m_player(this)
     , m_audioOutput(this)
+    , m_visualizer(new Visualizer(this))
 {
     s_instance = this;
     m_player.setAudioOutput(&m_audioOutput);
+    // Qt's FFmpeg backend feeds decoded buffers to the buffer output while
+    // QAudioOutput keeps rendering the sound; we tap them for the visualizer.
+    m_player.setAudioBufferOutput(&m_bufferOutput);
+    connect(&m_bufferOutput, &QAudioBufferOutput::audioBufferReceived,
+            m_visualizer, &Visualizer::addBuffer);
+
+    // Persistence: save settings changes after a short debounce, positions
+    // periodically while playing, and everything once more on quit.
+    m_saveTimer.setSingleShot(true);
+    m_saveTimer.setInterval(1500);
+    connect(&m_saveTimer, &QTimer::timeout, this, &AudioEngine::saveState);
+    m_positionTimer.setInterval(5000);
+    connect(&m_positionTimer, &QTimer::timeout, this, &AudioEngine::saveState);
+    connect(this, &AudioEngine::stateChanged, this, [this]() {
+        if (state() == PlaybackState::Stopped) {
+            m_positionTimer.stop();
+        } else {
+            m_positionTimer.start();
+        }
+    });
+    connect(QCoreApplication::instance(), &QCoreApplication::aboutToQuit,
+            this, &AudioEngine::saveState, Qt::DirectConnection);
 
     connect(&m_player, &QMediaPlayer::playbackStateChanged, this, [this](QMediaPlayer::PlaybackState) {
         Q_EMIT stateChanged();
@@ -23,6 +48,16 @@ AudioEngine::AudioEngine(QObject *parent)
     connect(&m_player, &QMediaPlayer::positionChanged, this, &AudioEngine::positionChanged);
     connect(&m_player, &QMediaPlayer::durationChanged, this, &AudioEngine::durationChanged);
     connect(&m_player, &QMediaPlayer::mediaStatusChanged, this, [this](QMediaPlayer::MediaStatus status) {
+        // A restored session seeks to the saved position once the file is
+        // loaded (a seek before that would be discarded).
+        if ((status == QMediaPlayer::LoadedMedia || status == QMediaPlayer::BufferedMedia)
+            && m_pendingRestorePosition > 0) {
+            const qlonglong target = m_pendingRestorePosition;
+            m_pendingRestorePosition = 0;
+            m_player.setPosition(target);
+            Q_EMIT sought(target);
+            return;
+        }
         if (status != QMediaPlayer::EndOfMedia) {
             return;
         }
@@ -38,6 +73,13 @@ AudioEngine::AudioEngine(QObject *parent)
             [this](QMediaPlayer::Error error, const QString &errorString) {
                 qWarning() << "Playback error" << error << ":" << errorString;
             });
+
+    connect(this, &AudioEngine::currentTrackChanged, this, &AudioEngine::scheduleStateSave);
+    connect(this, &AudioEngine::positionChanged, this, &AudioEngine::scheduleStateSave);
+    connect(this, &AudioEngine::volumeChanged, this, &AudioEngine::scheduleStateSave);
+    connect(this, &AudioEngine::mutedChanged, this, &AudioEngine::scheduleStateSave);
+    connect(this, &AudioEngine::shufflingChanged, this, &AudioEngine::scheduleStateSave);
+    connect(this, &AudioEngine::repeatModeChanged, this, &AudioEngine::scheduleStateSave);
 }
 
 AudioEngine::~AudioEngine()
@@ -108,6 +150,27 @@ void AudioEngine::setPlaylist(PlaylistModel *playlist)
             Q_EMIT currentIndexChanged();
             Q_EMIT currentTrackChanged();
             Q_EMIT durationChanged();
+        });
+        connect(m_playlist, &QAbstractItemModel::rowsInserted, this, [this]() {
+            m_playlistDirty = true;
+            // Bulk library scans insert thousands of rows; persist once when
+            // the scan settles instead of rewriting the settings each time.
+            if (!m_playlist->scanning()) {
+                scheduleStateSave();
+            }
+        });
+        connect(m_playlist, &QAbstractItemModel::rowsRemoved, this, [this]() {
+            m_playlistDirty = true;
+            scheduleStateSave();
+        });
+        connect(m_playlist, &QAbstractItemModel::modelReset, this, [this]() {
+            m_playlistDirty = true;
+            scheduleStateSave();
+        });
+        connect(m_playlist, &PlaylistModel::scanningChanged, this, [this]() {
+            if (!m_playlist->scanning() && m_playlistDirty) {
+                scheduleStateSave();
+            }
         });
 
         // Serve embedded cover art to QML from the playlist model.
@@ -368,6 +431,109 @@ const Track *AudioEngine::currentTrack() const
         return nullptr;
     }
     return m_playlist->trackAt(m_currentIndex);
+}
+
+Visualizer *AudioEngine::visualizer() const
+{
+    return m_visualizer;
+}
+
+void AudioEngine::scheduleStateSave()
+{
+    m_saveTimer.start();
+}
+
+void AudioEngine::saveState()
+{
+    // The library lives in its own file; the (frequently updated) playback
+    // position in a tiny one, so playing never rewrites the whole library.
+    if (m_playlistDirty && m_playlist) {
+        QSettings library(QSettings::IniFormat, QSettings::UserScope,
+                          QStringLiteral("quester2"), QStringLiteral("quester2"));
+        library.beginGroup(QStringLiteral("library"));
+        library.setValue(QStringLiteral("paths"), m_playlist->paths());
+        library.setValue(QStringLiteral("titles"), m_playlist->titles());
+        library.setValue(QStringLiteral("artists"), m_playlist->artists());
+        library.setValue(QStringLiteral("albums"), m_playlist->albums());
+        library.setValue(QStringLiteral("durationsMs"), QVariant::fromValue(m_playlist->durationsMs()));
+        library.setValue(QStringLiteral("currentRow"), m_currentIndex);
+        library.endGroup();
+        m_playlistDirty = false;
+    }
+    QSettings playback(QSettings::IniFormat, QSettings::UserScope,
+                       QStringLiteral("quester2"), QStringLiteral("quester2-state"));
+    playback.beginGroup(QStringLiteral("playback"));
+    playback.setValue(QStringLiteral("positionMs"), m_player.position());
+    playback.setValue(QStringLiteral("currentRow"), m_currentIndex);
+    playback.setValue(QStringLiteral("volume"), m_audioOutput.volume());
+    playback.setValue(QStringLiteral("muted"), m_audioOutput.isMuted());
+    playback.setValue(QStringLiteral("shuffling"), m_shuffling);
+    playback.setValue(QStringLiteral("repeatMode"), static_cast<int>(m_repeatMode));
+    playback.endGroup();
+}
+
+void AudioEngine::restoreState()
+{
+    QSettings playback(QSettings::IniFormat, QSettings::UserScope,
+                       QStringLiteral("quester2"), QStringLiteral("quester2-state"));
+    playback.beginGroup(QStringLiteral("playback"));
+
+    QSettings library(QSettings::IniFormat, QSettings::UserScope,
+                      QStringLiteral("quester2"), QStringLiteral("quester2"));
+
+    // Migration from versions before 2.1, which kept everything in the
+    // [playback] group of the library file. (Done before beginGroup() so
+    // plain relative keys address the file root.)
+    if (!playback.contains(QStringLiteral("volume"))
+        && library.contains(QStringLiteral("playback/paths"))) {
+        playback.setValue(QStringLiteral("volume"),
+                          library.value(QStringLiteral("playback/volume")).toDouble());
+        playback.setValue(QStringLiteral("muted"),
+                          library.value(QStringLiteral("playback/muted"), false).toBool());
+        playback.setValue(QStringLiteral("shuffling"),
+                          library.value(QStringLiteral("playback/shuffling"), false).toBool());
+        playback.setValue(QStringLiteral("repeatMode"),
+                          library.value(QStringLiteral("playback/repeatMode"), 0).toInt());
+        playback.setValue(QStringLiteral("currentRow"),
+                          library.value(QStringLiteral("playback/currentRow"), -1).toInt());
+        playback.setValue(QStringLiteral("positionMs"),
+                          library.value(QStringLiteral("playback/positionMs"), 0).toLongLong());
+    }
+
+    setVolume(playback.value(QStringLiteral("volume"), m_audioOutput.volume()).toDouble());
+    setMuted(playback.value(QStringLiteral("muted"), false).toBool());
+    setShuffling(playback.value(QStringLiteral("shuffling"), false).toBool());
+    const int repeatMode = playback.value(QStringLiteral("repeatMode"), 0).toInt();
+    if (repeatMode >= 0 && repeatMode <= static_cast<int>(RepeatMode::All)) {
+        setRepeatMode(static_cast<RepeatMode>(repeatMode));
+    }
+
+    library.beginGroup(QStringLiteral("library"));
+    QStringList paths = library.value(QStringLiteral("paths")).toStringList();
+    QStringList titles = library.value(QStringLiteral("titles")).toStringList();
+    if (paths.isEmpty() || !m_playlist) {
+        return;
+    }
+    m_playlist->restoreSession(paths, titles,
+                               library.value(QStringLiteral("artists")).toStringList(),
+                               library.value(QStringLiteral("albums")).toStringList(),
+                               library.value(QStringLiteral("durationsMs"))
+                                   .value<QList<qlonglong>>());
+
+    const int row = playback.value(QStringLiteral("currentRow"), -1).toInt();
+    const qlonglong positionMs = playback.value(QStringLiteral("positionMs"), 0).toLongLong();
+    const Track *track = m_playlist->trackAt(row);
+    if (!track) {
+        return;
+    }
+    m_currentIndex = row;
+    Q_EMIT currentIndexChanged();
+    // Load the track without playing it; the saved position is applied as
+    // soon as the media is loaded (see the mediaStatusChanged handler).
+    m_player.setSource(track->url);
+    m_pendingRestorePosition = qMax<qlonglong>(0, positionMs);
+    Q_EMIT currentTrackChanged();
+    Q_EMIT durationChanged();
 }
 
 #include "moc_audioengine.cpp"

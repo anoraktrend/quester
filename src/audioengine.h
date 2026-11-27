@@ -3,12 +3,15 @@
 #pragma once
 
 #include <QObject>
+#include <QAudioBufferOutput>
 #include <QAudioOutput>
 #include <QMediaPlayer>
 #include <QQmlEngine>
+#include <QTimer>
 #include <QUrl>
 
 #include "playlistmodel.h"
+#include "visualizer.h"
 
 //! Playback engine wrapping QMediaPlayer + QAudioOutput.
 //!
@@ -40,6 +43,8 @@ class AudioEngine : public QObject
     //! Linear volume in the range [0, 1].
     Q_PROPERTY(qreal volume READ volume WRITE setVolume NOTIFY volumeChanged)
     Q_PROPERTY(bool muted READ muted WRITE setMuted NOTIFY mutedChanged)
+    //! Real-time spectrum data for the Now Playing visualizer.
+    Q_PROPERTY(Visualizer *visualizer READ visualizer CONSTANT)
 
 public:
     enum class PlaybackState { Stopped, Playing, Paused };
@@ -87,6 +92,11 @@ public:
     //! Seeks to \p positionMs, clamped to the current track's duration.
     Q_INVOKABLE void seek(qlonglong positionMs);
 
+    //! Persists the playlist, playback state, and settings (QSettings).
+    Q_INVOKABLE void saveState();
+    //! Restores the last session: playlist, current track, position, volume.
+    Q_INVOKABLE void restoreState();
+
 Q_SIGNALS:
     void playlistChanged();
     void currentIndexChanged();
@@ -105,14 +115,24 @@ Q_SIGNALS:
 private:
     void loadRow(int row);
     void advance(bool automatic);
+    Visualizer *visualizer() const;
+    void scheduleStateSave();
 
+    // NOTE: m_bufferOutput must be declared before m_player: QMediaPlayer
+    // keeps a pointer to it and members are destroyed in reverse order.
+    QAudioBufferOutput m_bufferOutput;
     QMediaPlayer m_player;
     QAudioOutput m_audioOutput;
+    Visualizer *m_visualizer = nullptr;
     PlaylistModel *m_playlist = nullptr;
     int m_currentIndex = -1;
     bool m_shuffling = false;
     RepeatMode m_repeatMode = RepeatMode::None;
     bool m_coverProviderRegistered = false;
+    bool m_playlistDirty = false;
+    qlonglong m_pendingRestorePosition = 0;
+    QTimer m_saveTimer;      //!< debounced save of settings changes
+    QTimer m_positionTimer;  //!< periodic position persistence while playing
 
     static AudioEngine *s_instance;
 };

@@ -205,7 +205,111 @@ void PlaylistModel::clear()
 QImage PlaylistModel::coverFor(const QString &path) const
 {
     const Track *track = m_byPath.value(path, nullptr);
-    return track ? track->cover : QImage();
+    if (!track) {
+        return QImage();
+    }
+    if (!track->cover.isNull()) {
+        return track->cover;
+    }
+    // Restored sessions keep covers on disk only; load on demand.
+    if (!track->artFileUrl.isEmpty()) {
+        return QImage(track->artFileUrl.toLocalFile());
+    }
+    return QImage();
+}
+
+QStringList PlaylistModel::paths() const
+{
+    QStringList result;
+    result.reserve(static_cast<qsizetype>(m_tracks.size()));
+    for (const auto &track : m_tracks) {
+        result << track->path;
+    }
+    return result;
+}
+
+int PlaylistModel::rowForPath(const QString &path) const
+{
+    return rowForTrack(m_byPath.value(path, nullptr));
+}
+
+QStringList PlaylistModel::titles() const
+{
+    QStringList result;
+    result.reserve(static_cast<qsizetype>(m_tracks.size()));
+    for (const auto &track : m_tracks) {
+        result << track->title;
+    }
+    return result;
+}
+
+QStringList PlaylistModel::artists() const
+{
+    QStringList result;
+    result.reserve(static_cast<qsizetype>(m_tracks.size()));
+    for (const auto &track : m_tracks) {
+        result << track->artist;
+    }
+    return result;
+}
+
+QStringList PlaylistModel::albums() const
+{
+    QStringList result;
+    result.reserve(static_cast<qsizetype>(m_tracks.size()));
+    for (const auto &track : m_tracks) {
+        result << track->album;
+    }
+    return result;
+}
+
+QList<qlonglong> PlaylistModel::durationsMs() const
+{
+    QList<qlonglong> result;
+    result.reserve(static_cast<qsizetype>(m_tracks.size()));
+    for (const auto &track : m_tracks) {
+        result << track->durationMs;
+    }
+    return result;
+}
+
+void PlaylistModel::restoreSession(const QStringList &paths, const QStringList &titles,
+                                   const QStringList &artists, const QStringList &albums,
+                                   const QList<qlonglong> &durationsMs)
+{
+    const bool haveMetadata = !titles.isEmpty();
+    QList<Track *> tracks;
+    tracks.reserve(paths.size());
+    for (qsizetype i = 0; i < paths.size(); ++i) {
+        const QString &path = paths.at(i);
+        if (!QFileInfo::exists(path) || m_byPath.contains(path)) {
+            continue;
+        }
+        auto *track = new Track;
+        track->url = QUrl::fromLocalFile(path);
+        track->path = path;
+        track->title = haveMetadata && i < titles.size() && !titles.at(i).isEmpty()
+            ? titles.at(i) : QFileInfo(path).completeBaseName();
+        track->artist = haveMetadata && i < artists.size() && !artists.at(i).isEmpty()
+            ? artists.at(i) : i18n("Unknown Artist");
+        track->album = haveMetadata && i < albums.size() && !albums.at(i).isEmpty()
+            ? albums.at(i) : i18n("Unknown Album");
+        track->durationMs = i < durationsMs.size() ? qMax<qlonglong>(0, durationsMs.at(i)) : 0;
+        // Metadata from our own cache is final; legacy restores (paths only)
+        // queue for a one-time metadata scan instead.
+        track->scanned = haveMetadata;
+
+        // Reattach cached cover art without loading the images into memory;
+        // CoverArtProvider loads them from disk when a delegate asks.
+        const QString cacheFile = coverCacheFileFor(path);
+        if (QFileInfo::exists(cacheFile)) {
+            track->artFileUrl = QUrl::fromLocalFile(cacheFile);
+            track->coverUrl = QUrl(QStringLiteral("image://covers/")
+                                   + QString::fromUtf8(QUrl::toPercentEncoding(path)));
+        }
+        tracks << track;
+    }
+    insertTracks(tracks);
 }
 
 const Track *PlaylistModel::trackAt(int row) const
@@ -265,14 +369,7 @@ void PlaylistModel::enqueue(const QList<QUrl> &urls)
         track->title = QFileInfo(path).completeBaseName();
         track->artist = i18n("Unknown Artist");
         track->album = i18n("Unknown Album");
-
-        m_byPath.insert(path, track);
-        const int row = static_cast<int>(m_tracks.size());
-        beginInsertRows(QModelIndex(), row, row);
-        m_tracks.push_back(std::unique_ptr<Track>(track));
-        endInsertRows();
-
-        m_scanQueue.enqueue(track);
+        insertTracks({track});
         added = true;
     }
     if (!added) {
@@ -280,6 +377,29 @@ void PlaylistModel::enqueue(const QList<QUrl> &urls)
     }
     setScanning(true);
     pumpScanQueue();
+}
+
+void PlaylistModel::insertTracks(const QList<Track *> &tracks)
+{
+    if (tracks.isEmpty()) {
+        return;
+    }
+    bool queuedScans = false;
+    const int firstRow = static_cast<int>(m_tracks.size());
+    beginInsertRows(QModelIndex(), firstRow, firstRow + static_cast<int>(tracks.size()) - 1);
+    for (Track *track : tracks) {
+        m_byPath.insert(track->path, track);
+        m_tracks.push_back(std::unique_ptr<Track>(track));
+        if (!track->scanned) {
+            m_scanQueue.enqueue(track);
+            queuedScans = true;
+        }
+    }
+    endInsertRows();
+    if (queuedScans) {
+        setScanning(true);
+        pumpScanQueue();
+    }
 }
 
 void PlaylistModel::pumpScanQueue()
@@ -358,6 +478,15 @@ void PlaylistModel::setScanning(bool scanning)
     Q_EMIT scanningChanged();
 }
 
+QString PlaylistModel::coverCacheFileFor(const QString &path)
+{
+    const QString cacheDir = QStandardPaths::writableLocation(QStandardPaths::CacheLocation)
+        + QStringLiteral("/covers");
+    const QString hash = QString::fromUtf8(
+        QCryptographicHash::hash(path.toUtf8(), QCryptographicHash::Md5).toHex());
+    return cacheDir + QLatin1Char('/') + hash + QStringLiteral(".png");
+}
+
 QUrl PlaylistModel::writeCoverCache(const QString &path, const QImage &image) const
 {
     const QString cacheDir = QStandardPaths::writableLocation(QStandardPaths::CacheLocation)
@@ -365,9 +494,7 @@ QUrl PlaylistModel::writeCoverCache(const QString &path, const QImage &image) co
     if (!QDir().mkpath(cacheDir)) {
         return {};
     }
-    const QString hash = QString::fromUtf8(
-        QCryptographicHash::hash(path.toUtf8(), QCryptographicHash::Md5).toHex());
-    const QString file = cacheDir + QLatin1Char('/') + hash + QStringLiteral(".png");
+    const QString file = coverCacheFileFor(path);
     if (!QFileInfo::exists(file) && !image.save(file, "PNG")) {
         return {};
     }

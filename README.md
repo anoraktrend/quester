@@ -15,7 +15,12 @@ Plasma over MPRIS (media keys, the media controller applet, …).
 - Metadata and embedded cover art via `QMediaMetaData` (filename and
   `media-optical-audio` fallbacks included)
 - Now Playing bar with album art, transport controls, seek and volume sliders
-- MPRIS2 D-Bus interface (`org.mpris.MediaPlayer2.quester2`)
+- Real-time 60 FPS spectrum visualizer in the Now Playing view, fed by
+  `QAudioBufferOutput` (Hann-windowed FFT, log-spaced bands)
+- MPRIS2 D-Bus interface (`org.mpris.MediaPlayer2.quester2`) for the Plasma
+  Media Controller widget and hardware media keys
+- Session persistence with `QSettings`: playlist, volume, shuffle/repeat,
+  and last track position are restored on the next start
 - Open audio files from the command line or a file manager
 
 ## Dependencies

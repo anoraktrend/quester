@@ -4,7 +4,7 @@
 cmake_minimum_required(VERSION 3.24)
 
 project(quester2
-    VERSION 2.0.0
+    VERSION 2.1.0
     DESCRIPTION "Lightweight Kirigami music player for the Plasma desktop"
     LANGUAGES CXX
 )
@@ -48,6 +48,7 @@ set(quester2_sources
     src/main.cpp
     src/mpris.cpp
     src/playlistmodel.cpp
+    src/visualizer.cpp
 )
 
 qt_add_executable(quester2 ${quester2_sources})
@@ -60,6 +61,7 @@ qt_add_qml_module(quester2
         src/coverartprovider.h
         src/mpris.h
         src/playlistmodel.h
+        src/visualizer.h
     QML_FILES
         src/qml/Main.qml
         src/qml/LibraryPage.qml
