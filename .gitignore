@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: MIT
+/build/
+/build-*/
+CMakeLists.txt.user
+compile_commands.json
+.kdev4/
+*.kdev4
