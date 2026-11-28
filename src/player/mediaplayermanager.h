@@ -1,0 +1,100 @@
+#ifndef MEDIAPLAYERMANAGER_H
+#define MEDIAPLAYERMANAGER_H
+
+#include <QObject>
+#include <QUrl>
+#include <QMediaPlayer>
+#include <QAudioOutput>
+#include <QVariantMap>
+
+class MediaPlayerManager : public QObject
+{
+    Q_OBJECT
+    Q_PROPERTY(PlaybackState state READ state NOTIFY stateChanged)
+    Q_PROPERTY(qint64 position READ position NOTIFY positionChanged)
+    Q_PROPERTY(qint64 duration READ duration NOTIFY durationChanged)
+    Q_PROPERTY(qreal volume READ volume WRITE setVolume NOTIFY volumeChanged)
+    Q_PROPERTY(bool muted READ muted WRITE setMuted NOTIFY mutedChanged)
+    Q_PROPERTY(LoopMode loopMode READ loopMode WRITE setLoopMode NOTIFY loopModeChanged)
+    Q_PROPERTY(bool shuffle READ shuffle WRITE setShuffle NOTIFY shuffleChanged)
+    Q_PROPERTY(QVariantMap currentMetadata READ currentMetadata NOTIFY currentMetadataChanged)
+
+public:
+    enum class PlaybackState {
+        Stopped,
+        Playing,
+        Paused
+    };
+    Q_ENUM(PlaybackState)
+
+    enum class LoopMode {
+        Off,
+        Queue,
+        Track
+    };
+    Q_ENUM(LoopMode)
+
+    explicit MediaPlayerManager(QObject *parent = nullptr);
+    ~MediaPlayerManager() override;
+
+    // State
+    PlaybackState state() const;
+    qint64 position() const;
+    qint64 duration() const;
+    qreal volume() const;
+    bool muted() const;
+    LoopMode loopMode() const;
+    bool shuffle() const;
+    QVariantMap currentMetadata() const;
+
+    // Playback control
+    Q_INVOKABLE void play();
+    Q_INVOKABLE void pause();
+    Q_INVOKABLE void stop();
+    Q_INVOKABLE void next();
+    Q_INVOKABLE void previous();
+    Q_INVOKABLE void seek(qint64 position);
+    Q_INVOKABLE void setVolume(qreal volume);
+    Q_INVOKABLE void setMuted(bool muted);
+    Q_INVOKABLE void setLoopMode(LoopMode mode);
+    Q_INVOKABLE void setShuffle(bool enabled);
+
+    // Queue management (delegated to QueueManager)
+    Q_INVOKABLE void setQueueManager(QObject *queueManager);
+
+    // Audio output device
+    Q_INVOKABLE void setAudioOutputDevice(const QByteArray &deviceId);
+
+Q_SIGNALS:
+    void stateChanged();
+    void positionChanged();
+    void durationChanged();
+    void volumeChanged();
+    void mutedChanged();
+    void loopModeChanged();
+    void shuffleChanged();
+    void currentMetadataChanged();
+    void currentMediaChanged(const QUrl &url, const QVariantMap &metadata);
+    void errorOccurred(const QString &error);
+    void aboutToFinish();
+
+private:
+    QMediaPlayer *m_player = nullptr;
+    QAudioOutput *m_audioOutput = nullptr;
+    QObject *m_queueManager = nullptr;
+
+    PlaybackState m_state = PlaybackState::Stopped;
+    qreal m_volume = 0.8;
+    bool m_muted = false;
+    LoopMode m_loopMode = LoopMode::Off;
+    bool m_shuffle = false;
+    QVariantMap m_currentMetadata;
+
+    void updateState(QMediaPlayer::PlaybackState state);
+    void updatePosition(qint64 position);
+    void updateDuration(qint64 duration);
+    void handleError(QMediaPlayer::Error error, const QString &errorString);
+    void handleMediaStatusChanged(QMediaPlayer::MediaStatus status);
+};
+
+#endif // MEDIAPLAYERMANAGER_H

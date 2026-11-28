@@ -7,6 +7,8 @@ import org.kde.kirigami as Kirigami
 Kirigami.ScrollablePage {
     id: root
 
+    background: Rectangle { color: Qt.rgba(0, 0, 0, 0.55) }
+
     property int timePeriod: 0 // 0: Weekly, 1: Monthly, 2: Yearly, 3: All Time
     property var statistics
     property var stats: {
@@ -48,7 +50,7 @@ Kirigami.ScrollablePage {
         width: size
         height: size
         radius: circle ? size / 2 : 6
-        color: Kirigami.Theme.alternateBackgroundColor
+        color: Qt.rgba(0, 0, 0, 0.3)
         clip: true
 
         Image {
@@ -66,7 +68,7 @@ Kirigami.ScrollablePage {
             anchors.centerIn: parent
             text: "∆"
             font.pixelSize: parent.height * 0.5
-            color: Kirigami.Theme.textColor
+            color: "white"
             visible: artThumb.artUrl === "" && artThumb.artistName === "alt-J"
         }
         
@@ -128,6 +130,7 @@ Kirigami.ScrollablePage {
 
             Kirigami.Card {
                 Layout.fillWidth: true
+                background: Rectangle { color: Qt.rgba(0, 0, 0, 0.3); radius: 6 }
 
                 contentItem: ColumnLayout {
                     Kirigami.Heading {
@@ -154,6 +157,7 @@ Kirigami.ScrollablePage {
 
             Kirigami.Card {
                 Layout.fillWidth: true
+                background: Rectangle { color: Qt.rgba(0, 0, 0, 0.3); radius: 6 }
 
                 contentItem: ColumnLayout {
                     Kirigami.Heading {
@@ -248,7 +252,7 @@ Kirigami.ScrollablePage {
                             Text {
                                 text: (modelData.listen_count || 0) + " listens"
                                 font.pixelSize: 12
-                                color: Kirigami.Theme.disabledTextColor
+                                color: Qt.rgba(1, 1, 1, 0.6)
                             }
 
                         }
@@ -304,20 +308,20 @@ Kirigami.ScrollablePage {
                             Text {
                                 text: modelData.title || ""
                                 font.bold: true
-                                color: Kirigami.Theme.textColor
+                                color: "white"
                             }
 
                             Text {
                                 text: modelData.artist || ""
                                 font.pixelSize: 12
-                                color: Kirigami.Theme.disabledTextColor
+                                color: Qt.rgba(1, 1, 1, 0.6)
                             }
 
                         }
 
                         Text {
                             text: (modelData.play_count || 0) + " plays"
-                            color: Kirigami.Theme.textColor
+                            color: "white"
                         }
 
                     }
@@ -368,12 +372,12 @@ Kirigami.ScrollablePage {
                             text: modelData.name
                             Layout.fillWidth: true
                             font.bold: true
-                            color: Kirigami.Theme.textColor
+                            color: "white"
                         }
 
                         Text {
                             text: Math.floor(modelData.ms / 60000) + "m"
-                            color: Kirigami.Theme.textColor
+                            color: "white"
                         }
 
                     }
@@ -427,20 +431,20 @@ Kirigami.ScrollablePage {
                             Text {
                                 text: modelData.title
                                 font.bold: true
-                                color: Kirigami.Theme.textColor
+                                color: "white"
                             }
 
                             Text {
                                 text: modelData.artist
                                 font.pixelSize: 12
-                                color: Kirigami.Theme.disabledTextColor
+                                color: Qt.rgba(1, 1, 1, 0.6)
                             }
 
                         }
 
                         Text {
                             text: Math.floor(modelData.ms / 60000) + "m"
-                            color: Kirigami.Theme.textColor
+                            color: "white"
                         }
 
                     }
@@ -474,7 +478,7 @@ Kirigami.ScrollablePage {
                         ArtThumbnail {
                             id: albumThumb
                             size: 48
-                            artUrl: mpdClient.albumArtUrl(modelData.artist || "", modelData.name || "", "")
+                            artUrl: mpdClient.albumArtUrl(modelData.artist || "", modelData.name || "", modelData.mbid || "")
                             Layout.alignment: Qt.AlignVCenter
                         }
 
@@ -484,20 +488,20 @@ Kirigami.ScrollablePage {
                             Text {
                                 text: modelData.name
                                 font.bold: true
-                                color: Kirigami.Theme.textColor
+                                color: "white"
                             }
 
                             Text {
                                 text: modelData.artist || ""
                                 font.pixelSize: 12
-                                color: Kirigami.Theme.disabledTextColor
+                                color: Qt.rgba(1, 1, 1, 0.6)
                                 visible: modelData.artist !== undefined && modelData.artist !== ""
                             }
                         }
 
                         Text {
                             text: Math.floor(modelData.ms / 60000) + "m"
-                            color: Kirigami.Theme.textColor
+                            color: "white"
                         }
 
                     }

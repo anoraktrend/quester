@@ -1,0 +1,230 @@
+#ifndef LIBRARYDATABASE_H
+#define LIBRARYDATABASE_H
+
+#include <QObject>
+#include <QSqlDatabase>
+#include <QSqlQuery>
+#include <QSqlError>
+#include <QVariant>
+#include <QVariantList>
+#include <QVariantMap>
+#include <QString>
+#include <QDir>
+#include <QStandardPaths>
+#include <QMutex>
+#include <QThread>
+#include <functional>
+#include <optional>
+
+class LibraryDatabase : public QObject
+{
+    Q_OBJECT
+public:
+    explicit LibraryDatabase(QObject *parent = nullptr);
+    ~LibraryDatabase() override;
+
+    // Non-copyable, non-movable
+    LibraryDatabase(const LibraryDatabase&) = delete;
+    LibraryDatabase& operator=(const LibraryDatabase&) = delete;
+    LibraryDatabase(LibraryDatabase&&) = delete;
+    LibraryDatabase& operator=(LibraryDatabase&&) = delete;
+
+    // Initialization
+    bool initialize(const QString &dbPath = QString());
+    void close();
+
+    // Schema version
+    static constexpr int CURRENT_SCHEMA_VERSION = 1;
+    int schemaVersion() const;
+
+    // Track operations
+    struct Track {
+        qint64 id = -1;
+        QString filePath;
+        QByteArray fileHash;
+        qint64 fileSize = 0;
+        qint64 fileMtime = 0;
+
+        QString title;
+        QString artist;
+        QString album;
+        qint64 duration = 0;
+        int trackNumber = 0;
+        int discNumber = 0;
+        int year = 0;
+
+        QString albumArtist;
+        QString composer;
+        QString genre;
+        int bpm = 0;
+
+        QString lyrics;
+        double replayGainTrackGain = 0.0;
+        double replayGainTrackPeak = 0.0;
+        double replayGainAlbumGain = 0.0;
+        double replayGainAlbumPeak = 0.0;
+
+        QString musicBrainzTrackId;
+        QString musicBrainzArtistId;
+        QString musicBrainzAlbumId;
+        QString musicBrainzAlbumArtistId;
+        QString musicBrainzReleaseGroupId;
+        QString musicBrainzWorkId;
+        QString acoustIdFingerprint;
+        QString acoustIdId;
+
+        QString coverArtPath;
+        QString coverArtMime;
+        int coverArtWidth = 0;
+        int coverArtHeight = 0;
+        bool hasEmbeddedArt = false;
+
+        int playCount = 0;
+        qint64 lastPlayed = 0;
+        int skipCount = 0;
+        int rating = 0;
+
+        qint64 dateAdded = 0;
+        qint64 dateModified = 0;
+    };
+
+    // Insert or update a track (upsert by file_path)
+    std::optional<qint64> upsertTrack(const Track &track);
+
+    // Get track by ID
+    std::optional<Track> getTrack(qint64 id) const;
+
+    // Get track by file path
+    std::optional<Track> getTrackByPath(const QString &filePath) const;
+
+    // Remove track by file path
+    bool removeTrack(const QString &filePath);
+
+    // Remove tracks not in the given path list (for full resync)
+    int removeTracksNotInPaths(const QStringList &paths);
+
+    // Get all file paths in a directory (for scanner comparison)
+    QStringList getFilePathsInDirectory(const QString &directory) const;
+
+    // Search tracks
+    QVariantList searchTracks(const QString &query, int limit = 100, int offset = 0) const;
+
+    // Get all tracks (with optional filter)
+    QVariantList getAllTracks(const QString &filter = QString(), int limit = -1, int offset = 0) const;
+
+    // Get tracks by artist
+    QVariantList getTracksByArtist(const QString &artist, int limit = -1, int offset = 0) const;
+
+    // Get tracks by album
+    QVariantList getTracksByAlbum(const QString &album, const QString &artist = QString(), int limit = -1, int offset = 0) const;
+
+    // Artist operations
+    struct Artist {
+        QString name;
+        QString musicBrainzId;
+        int albumCount = 0;
+        int trackCount = 0;
+        int firstYear = 0;
+        int lastYear = 0;
+    };
+
+    QVariantList getAllArtists() const;
+    std::optional<Artist> getArtist(const QString &name, const QString &musicBrainzId = QString()) const;
+
+    // Album operations
+    struct Album {
+        QString name;
+        QString artist;
+        QString albumArtist;
+        QString musicBrainzId;
+        QString musicBrainzAlbumArtistId;
+        int year = 0;
+        int trackCount = 0;
+        qint64 totalDuration = 0;
+        QString coverArtPath;
+    };
+
+    QVariantList getAllAlbums() const;
+    QVariantList getAlbumsByArtist(const QString &artist) const;
+    std::optional<Album> getAlbum(const QString &name, const QString &artist, const QString &albumArtist = QString()) const;
+
+    // Genre operations
+    QVariantList getAllGenres() const;
+
+    // Statistics
+    struct LibraryStats {
+        int trackCount = 0;
+        int artistCount = 0;
+        int albumCount = 0;
+        qint64 totalDuration = 0;
+        qint64 totalSize = 0;
+    };
+
+    LibraryStats getLibraryStats() const;
+
+    // Scan state persistence
+    struct ScanState {
+        QString directory;
+        qint64 lastScanned = 0;
+        qint64 lastMtime = 0;
+        int fileCount = 0;
+        QString status; // "complete", "partial", "error"
+    };
+
+    void saveScanState(const ScanState &state);
+    std::optional<ScanState> getScanState(const QString &directory) const;
+    QVariantList getAllScanStates() const;
+
+    // Playback statistics
+    void incrementPlayCount(qint64 trackId);
+    void updateLastPlayed(qint64 trackId, qint64 timestamp);
+    void incrementSkipCount(qint64 trackId);
+    void setRating(qint64 trackId, int rating);
+
+    // Transaction helpers
+    bool transaction();
+    bool commit();
+    bool rollback();
+
+    // Utility
+    bool vacuum();
+    QString lastError() const;
+
+    // Get database connection for models
+    QSqlDatabase database() const { return m_db; }
+
+    // Execute a query with proper locking (for external use)
+    template<typename Func>
+    auto executeWithLock(Func &&func) const -> decltype(func(std::declval<QSqlDatabase&>()))
+    {
+        QMutexLocker locker(&m_mutex);
+        return func(m_db);
+    }
+
+Q_SIGNALS:
+    void trackAdded(qint64 trackId, const QVariantMap &track);
+    void trackUpdated(qint64 trackId, const QVariantMap &track);
+    void trackRemoved(const QString &filePath);
+    void databaseError(const QString &error);
+
+protected:
+    void createTables();
+    void createIndexes();
+    void createViews();
+    void runMigrations();
+    Track trackFromQuery(const QSqlQuery &query) const;
+    QVariantMap trackToMap(const Track &track) const;
+    QVariantMap artistToMap(const Artist &artist) const;
+    QVariantMap albumToMap(const Album &album) const;
+
+public:
+    // Database and mutex (public for external components like playlist manager)
+    QSqlDatabase m_db;
+    mutable QMutex m_mutex;
+
+private:
+    int m_schemaVersion = 0;
+    QString m_dbPath;
+};
+
+#endif // LIBRARYDATABASE_H

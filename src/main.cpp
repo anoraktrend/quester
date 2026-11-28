@@ -1,6 +1,23 @@
 #include "audiovisualizer.h"
 #include "quester.h"
 #include "dbus.h"
+
+// New library/backend headers
+#include "library/librarydatabase.h"
+#include "library/trackmetadata.h"
+#include "library/medialibraryscanner.h"
+#include "library/coverartprovider.h"
+#include "library/musicbrainzlookup.h"
+#include "player/mediaplayermanager.h"
+#include "player/queuemanager.h"
+#include "player/playlistmanager.h"
+#include "player/audiooutputselector.h"
+#include "models/qtrackmodel.h"
+#include "models/qalbummodel.h"
+#include "models/qartistmodel.h"
+#include "models/qqueuemodel.h"
+#include "models/qplaylistmodel.h"
+#include "models/qfilesystemmodel.h"
 #include <QFileInfo>
 #include <QApplication>
 #include <QIcon>
@@ -378,18 +395,77 @@ auto main(int argc, char *argv[]) -> int
     qmlRegisterUncreatableType<DBusService>("Quester", 1, 0, "DBusService", "Enums");
     qmlRegisterUncreatableType<StatisticsManager>("Quester", 1, 0, "StatisticsManager", "Managed by MpdClient");
 
+    // Register new library/backend types
+    qmlRegisterType<LibraryDatabase>("Quester", 1, 0, "LibraryDatabase");
+    qmlRegisterType<TrackMetadata>("Quester", 1, 0, "TrackMetadata");
+    qmlRegisterType<MediaLibraryScanner>("Quester", 1, 0, "MediaLibraryScanner");
+    qmlRegisterType<CoverArtProvider>("Quester", 1, 0, "CoverArtProvider");
+    qmlRegisterType<MusicBrainzLookup>("Quester", 1, 0, "MusicBrainzLookup");
+    qmlRegisterType<MediaPlayerManager>("Quester", 1, 0, "MediaPlayerManager");
+    qmlRegisterType<QueueManager>("Quester", 1, 0, "QueueManager");
+    qmlRegisterType<PlaylistManager>("Quester", 1, 0, "PlaylistManager");
+    qmlRegisterType<AudioOutputSelector>("Quester", 1, 0, "AudioOutputSelector");
+
+    // Register models
+    qmlRegisterType<QTrackModel>("Quester", 1, 0, "TrackModel");
+    qmlRegisterType<QAlbumModel>("Quester", 1, 0, "AlbumModel");
+    qmlRegisterType<QArtistModel>("Quester", 1, 0, "ArtistModel");
+    qmlRegisterType<QQueueModel>("Quester", 1, 0, "QueueModel");
+    qmlRegisterType<QPlaylistModel>("Quester", 1, 0, "PlaylistModel");
+    qmlRegisterType<QFileBrowserModel>("Quester", 1, 0, "FileBrowserModel");
+
     QQmlApplicationEngine engine;
     engine.addImageProvider(QStringLiteral("theme"), new ThemeImageProvider); // NOLINT(cppcoreguidelines-owning-memory)
     engine.addImageProvider(QStringLiteral("blur"), new BlurImageProvider); // NOLINT(cppcoreguidelines-owning-memory)
+
+    // Initialize new backend
+    LibraryDatabase libraryDatabase;
+    libraryDatabase.initialize();
+
+    TrackMetadata trackMetadata;
+    MediaLibraryScanner libraryScanner(&libraryDatabase);
+    CoverArtProvider coverArtProvider;
+    MusicBrainzLookup musicBrainzLookup;
+    MediaPlayerManager mediaPlayerManager;
+    QueueManager queueManager(&mediaPlayerManager);
+    PlaylistManager playlistManager(&libraryDatabase);
+    AudioOutputSelector audioOutputSelector;
+
+    // Connect player to queue manager
+    mediaPlayerManager.setQueueManager(&queueManager);
+
+    // Set context properties for QML
     engine.rootContext()->setContextProperty(QStringLiteral("mpdClient"), &mpdClient);
     engine.rootContext()->setContextProperty(QStringLiteral("dbusService"), &dbusService);
     engine.rootContext()->setContextProperty(QStringLiteral("AudioVisualizer"), &audioVisualizer);
+    engine.rootContext()->setContextProperty(QStringLiteral("libraryDatabase"), &libraryDatabase);
+    engine.rootContext()->setContextProperty(QStringLiteral("trackMetadata"), &trackMetadata);
+    engine.rootContext()->setContextProperty(QStringLiteral("libraryScanner"), &libraryScanner);
+    engine.rootContext()->setContextProperty(QStringLiteral("coverArtProvider"), &coverArtProvider);
+    engine.rootContext()->setContextProperty(QStringLiteral("musicBrainzLookup"), &musicBrainzLookup);
+    engine.rootContext()->setContextProperty(QStringLiteral("mediaPlayerManager"), &mediaPlayerManager);
+    engine.rootContext()->setContextProperty(QStringLiteral("queueManager"), &queueManager);
+    engine.rootContext()->setContextProperty(QStringLiteral("playlistManager"), &playlistManager);
+    engine.rootContext()->setContextProperty(QStringLiteral("audioOutputSelector"), &audioOutputSelector);
     engine.rootContext()->setContextProperty(QStringLiteral("startView"), startView);
     engine.rootContext()->setContextProperty(QStringLiteral("startViewMode"), startViewMode);
     engine.rootContext()->setContextProperty(QStringLiteral("startMinimized"), startMinimized);
     engine.rootContext()->setContextProperty(QStringLiteral("startFullscreen"), startFullscreen);
 
     const QUrl url(u"qrc:/qml/net/helltop/quester/qml/main.qml"_s);
+
+    // Start library scan on startup (background)
+    QObject::connect(&engine, &QQmlApplicationEngine::objectCreated, &libraryScanner, [&libraryScanner]() {
+        // Get watch directories from settings
+        QSettings settings("Quester", "Quester");
+        QStringList dirs = settings.value("library/watchDirectories").toStringList();
+        if (dirs.isEmpty()) {
+            // Default to XDG Music directory
+            dirs << QStandardPaths::writableLocation(QStandardPaths::MusicLocation);
+            settings.setValue("library/watchDirectories", dirs);
+        }
+        libraryScanner.scanDirectories(dirs);
+    }, Qt::QueuedConnection);
 
     QObject::connect(
         &engine,
@@ -415,6 +491,8 @@ auto main(int argc, char *argv[]) -> int
 
     QObject::connect(&app, &QCoreApplication::aboutToQuit, &mpdClient, &MpdClient::cleanup);
     QObject::connect(&app, &QCoreApplication::aboutToQuit, &audioVisualizer, &AudioVisualizer::stop);
+    QObject::connect(&app, &QCoreApplication::aboutToQuit, &libraryScanner, &MediaLibraryScanner::cancel);
+    QObject::connect(&app, &QCoreApplication::aboutToQuit, &queueManager, &QueueManager::saveQueue);
 
     engine.load(url);
 

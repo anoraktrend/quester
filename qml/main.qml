@@ -1154,8 +1154,8 @@ Kirigami.ApplicationWindow {
 
                     PropertyChanges {
                         target: visualizerView
-                        opacity: 0
-                        visible: false
+                        opacity: 1
+                        visible: true
                     }
 
                     PropertyChanges {
@@ -1185,8 +1185,8 @@ Kirigami.ApplicationWindow {
 
                     PropertyChanges {
                         target: visualizerView
-                        opacity: 0
-                        visible: false
+                        opacity: 1
+                        visible: true
                     }
 
                     PropertyChanges {
@@ -1627,7 +1627,7 @@ Kirigami.ApplicationWindow {
 
                 anchors.fill: parent
                 z: 10
-                visible: coverFlow.state === "visualizerView" || coverFlow.state === "queueView"
+                visible: coverFlow.state === "visualizerView" || coverFlow.state === "queueView" || coverFlow.state === "wrappedView" || coverFlow.state === "playlistsView"
                 opacity: mpdClient.state === "play" ? 1 : 0
                 albumArt: mpdClient.albumArt
                 barOpacity: coverFlow.state !== "visualizerView" ? 0.2 : 1
@@ -1808,11 +1808,22 @@ Kirigami.ApplicationWindow {
                 anchors.right: parent.right
                 anchors.margins: 10
                 visible: coverFlow.state === "playlistsView"
+                z: 11
+
+                Rectangle {
+                    anchors.fill: parent
+                    anchors.leftMargin: -10
+                    anchors.rightMargin: -10
+                    anchors.topMargin: -10
+                    color: Qt.rgba(0, 0, 0, 0.5)
+                    radius: 6
+                    z: -1
+                }
 
                 Label {
                     text: qsTr("Playlists")
                     font.bold: true
-                    color: window.themeTextColor
+                    color: "white"
                 }
 
                 Item {
@@ -1821,6 +1832,7 @@ Kirigami.ApplicationWindow {
 
                 Button {
                     text: qsTr("Save Queue")
+                    palette.buttonText: "white"
                     onClicked: {
                         // Save locally first
                         savePlaylistDialog.open();
@@ -1830,6 +1842,7 @@ Kirigami.ApplicationWindow {
                 Button {
                     text: qsTr("Save to ListenBrainz")
                     enabled: mpdClient.statistics.credentialsValid && mpdClient.queueModel.count > 0
+                    palette.buttonText: "white"
                     onClicked: {
                         lbPlaylistNameField.text = "Quester Playlist " + new Date().toLocaleDateString();
                         lbPlaylistDialog.open();
@@ -1839,6 +1852,7 @@ Kirigami.ApplicationWindow {
                 Button {
                     text: qsTr("Fetch ListenBrainz")
                     enabled: mpdClient.statistics.credentialsValid
+                    palette.buttonText: "white"
                     onClicked: {
                         mpdClient.statistics.fetchUserPlaylists();
                     }
@@ -1857,6 +1871,7 @@ Kirigami.ApplicationWindow {
                 anchors.margins: 10
                 clip: true
                 visible: coverFlow.state === "playlistsView"
+                z: 11
                 model: mpdClient.playlists
 
                 delegate: ItemDelegate {
@@ -1864,24 +1879,26 @@ Kirigami.ApplicationWindow {
                     height: 50
 
                     background: Rectangle {
-                        color: parent.down ? Qt.alpha(window.themeHighlightColor, 0.3) : (index % 2 == 0 ? window.themeViewBackgroundColor : window.themeAlternateBackgroundColor)
+                        color: parent.down ? Qt.alpha(window.themeHighlightColor, 0.3) : Qt.rgba(0, 0, 0, 0.35)
                     }
 
                     contentItem: RowLayout {
                         Text {
                             text: modelData
-                            color: window.themeTextColor
+                            color: "white"
                             font.pixelSize: 14 * window.fontScale
                             Layout.fillWidth: true
                         }
 
                         Button {
                             text: qsTr("Load")
+                            palette.buttonText: "white"
                             onClicked: mpdClient.loadPlaylist(modelData)
                         }
 
                         Button {
                             text: qsTr("Remove")
+                            palette.buttonText: "white"
                             onClicked: {
                                 removePlaylistDialog.playlistName = modelData;
                                 removePlaylistDialog.open();
@@ -1902,6 +1919,7 @@ Kirigami.ApplicationWindow {
 
                 statistics: mpdClient.statistics
                 anchors.fill: parent
+                z: 11
                 visible: coverFlow.state === "wrappedView"
             }
 

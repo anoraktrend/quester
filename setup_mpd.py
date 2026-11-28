@@ -97,9 +97,9 @@ restore_paused "yes"
 metadata_to_use "artist,album,title,genre,date,musicbrainz_albumid"
 
 # Limits
-max_playlist_length     "18446744073709551615"
-max_command_list_size   "18446744073709551615"
-max_output_buffer_size  "18446744073709551615"
+max_playlist_length     "16384"
+max_command_list_size   "1024"
+max_output_buffer_size  "8192"
 
 {audio_output_config}
 
