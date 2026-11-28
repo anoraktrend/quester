@@ -452,6 +452,10 @@ auto main(int argc, char *argv[]) -> int
     engine.rootContext()->setContextProperty(QStringLiteral("startMinimized"), startMinimized);
     engine.rootContext()->setContextProperty(QStringLiteral("startFullscreen"), startFullscreen);
 
+    // Default music directory
+    QString defaultMusicDir = QStandardPaths::writableLocation(QStandardPaths::MusicLocation);
+    engine.rootContext()->setContextProperty(QStringLiteral("defaultMusicDir"), defaultMusicDir);
+
     const QUrl url(u"qrc:/qml/net/helltop/quester/qml/main.qml"_s);
 
     // Start library scan on startup (background)
