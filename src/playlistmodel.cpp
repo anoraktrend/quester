@@ -233,6 +233,27 @@ QString PlaylistModel::albumKeyFor(int row) const
     return track->artist + QLatin1Char('\x1F') + track->album;
 }
 
+QVariantList PlaylistModel::albumQueue() const
+{
+    QVariantList result;
+    QSet<QString> seen;
+    for (int row = 0; row < count(); ++row) {
+        const Track *track = trackAt(row);
+        if (!track) continue;
+        const QString key = track->artist + QLatin1Char('\x1F') + track->album;
+        if (seen.contains(key)) continue;
+        seen.insert(key);
+        QVariantMap entry;
+        entry[QStringLiteral("albumKey")] = key;
+        entry[QStringLiteral("album")] = track->album;
+        entry[QStringLiteral("artist")] = track->artist;
+        entry[QStringLiteral("coverUrl")] = track->coverUrl;
+        entry[QStringLiteral("firstTrackRow")] = row;
+        result.append(entry);
+    }
+    return result;
+}
+
 QStringList PlaylistModel::paths() const
 {
     QStringList result;

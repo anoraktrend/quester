@@ -120,6 +120,7 @@ Kirigami.ApplicationWindow {
 
         NowPlayingPage {
             engine: audioEngine
+            pageStack: pageStack
         }
     }
 
@@ -240,6 +241,7 @@ Kirigami.ApplicationWindow {
 
                 queue: playlistModel
                 currentIndex: audioEngine.currentIndex
+                engine: audioEngine
                 size: Kirigami.Units.iconSizes.large
             }
 

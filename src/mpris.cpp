@@ -71,8 +71,9 @@ MprisService::MprisService(QQuickWindow *window, AudioEngine *engine, PlaylistMo
 bool MprisService::registerOnBus()
 {
     QDBusConnection bus = QDBusConnection::sessionBus();
-    if (!bus.registerService(mprisServiceName())) {
-        qWarning() << "Could not register" << mprisServiceName()
+    const QString serviceName = mprisServiceName();
+    if (!bus.registerService(serviceName)) {
+        qWarning() << "Could not register" << serviceName
                    << "on the session bus (another instance may be running).";
         return false;
     }

@@ -98,6 +98,10 @@ public:
     Q_INVOKABLE QUrl coverUrlFor(int row) const;
     //! Stable identity of the album at \p row (artist + album).
     Q_INVOKABLE QString albumKeyFor(int row) const;
+
+    //! Returns a list of albums in queue order, each with their first track row.
+    //! Each entry is an object: { "albumKey", "album", "artist", "coverUrl", "firstTrackRow" }
+    Q_INVOKABLE QVariantList albumQueue() const;
     //! Used by AudioEngine and the MPRIS service; may return nullptr.
     const Track *trackAt(int row) const;
 
