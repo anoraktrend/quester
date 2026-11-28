@@ -4,7 +4,7 @@
 cmake_minimum_required(VERSION 3.24)
 
 project(quester2
-    VERSION 2.1.0
+    VERSION 2.2.0
     DESCRIPTION "Lightweight Kirigami music player for the Plasma desktop"
     LANGUAGES CXX
 )
@@ -70,11 +70,19 @@ qt_add_qml_module(quester2
         src/qml/AlbumPage.qml
         src/qml/AlbumsPage.qml
         src/qml/ArtistsPage.qml
+        src/qml/ArtistsView.qml
+        src/qml/AlbumsView.qml
+        src/qml/BrowserView.qml
         src/qml/CoverCarousel.qml
+        src/qml/CoverFlowView.qml
+        src/qml/GridViewMode.qml
         src/qml/Main.qml
         src/qml/LibraryPage.qml
         src/qml/NowPlayingPage.qml
+        src/qml/QueueView.qml
         src/qml/TrackDelegate.qml
+        src/qml/VisualizerView.qml
+        src/qml/WrappedView.qml
 )
 
 # The generated QML type registration file includes our headers by basename.

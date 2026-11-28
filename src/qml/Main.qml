@@ -22,7 +22,6 @@ Kirigami.ApplicationWindow {
 
     // ----------------------------------------------------------------- API
 
-    //! Formats a duration in milliseconds as "m:ss" or "h:mm:ss".
     function formatTime(durationMs) {
         const totalSeconds = Math.max(0, Math.floor(durationMs / 1000));
         const seconds = totalSeconds % 60;
@@ -38,6 +37,7 @@ Kirigami.ApplicationWindow {
         while (pageStack.depth > 1) {
             pageStack.pop();
         }
+        coverFlow.state = "libraryView"
     }
 
     function showNowPlaying() {
@@ -50,7 +50,7 @@ Kirigami.ApplicationWindow {
     function showArtists() {
         showLibrary();
         if (pageStack.currentItem.pageName !== "artists") {
-            pageStack.push(artistsPageComponent);
+            pageStack.push(artistsViewComponent);
         }
     }
 
@@ -58,7 +58,7 @@ Kirigami.ApplicationWindow {
         showLibrary();
         albumsModel.artist = artist || "";
         if (pageStack.currentItem.pageName !== "albums") {
-            pageStack.push(albumsPageComponent);
+            pageStack.push(albumsViewComponent);
         }
     }
 
@@ -86,11 +86,73 @@ Kirigami.ApplicationWindow {
         folderDialog.open();
     }
 
-    //! Opens the given audio files (command line, .desktop Exec, D-Bus).
     function openFiles(urls) {
         playlistModel.addFiles(urls);
         if (urls.length > 0) {
             audioEngine.play(playlistModel.count - urls.length);
+        }
+    }
+
+    function playFile(path) {
+        playlistModel.addFiles([QUrl.fromLocalFile(path)]);
+        audioEngine.play(playlistModel.count - 1);
+    }
+
+    function addToQueue(row) {
+        // For now, just play - queue management can be expanded
+        audioEngine.play(row);
+    }
+
+    function addToQueueFromPath(path) {
+        playlistModel.addFiles([QUrl.fromLocalFile(path)]);
+    }
+
+    function playAlbum(artist, album) {
+        // Find first track of album and play
+        for (let i = 0; i < playlistModel.count; i++) {
+            const track = playlistModel.get(i);
+            if (track.artist === artist && track.album === album) {
+                audioEngine.play(i);
+                break;
+            }
+        }
+    }
+
+    function addAlbumToQueue(artist, album) {
+        // Add all tracks from album
+        for (let i = 0; i < playlistModel.count; i++) {
+            const track = playlistModel.get(i);
+            if (track.artist === artist && track.album === album) {
+                // Could add to a separate queue model
+            }
+        }
+    }
+
+    function addAlbumsToQueue(albumKeys) {
+        // Add multiple albums to queue
+    }
+
+    function moveToQueueTop(row) {
+        // Move track to top of queue
+    }
+
+    function showAlbumsForArtist(artist) {
+        showAlbums(artist);
+    }
+
+    function fetchArtistImage(artistName, callback) {
+        // Use Last.fm or MusicBrainz API to fetch artist image
+        // For now, return empty
+        callback("");
+    }
+
+    function genieExpand() {
+        for (let i = 0; i < pageStack.depth; ++i) {
+            const item = pageStack.get(i);
+            if (item && item.pageName === "nowplaying") {
+                item.expanded = true;
+                break;
+            }
         }
     }
 
@@ -125,10 +187,21 @@ Kirigami.ApplicationWindow {
     }
 
     Component {
-        id: artistsPageComponent
+        id: artistsViewComponent
 
-        ArtistsPage {
-            artists: artistsModel
+        ArtistsView {
+            playlist: playlistModel
+            engine: audioEngine
+            appWindow: root
+        }
+    }
+
+    Component {
+        id: albumsViewComponent
+
+        AlbumsView {
+            playlist: playlistModel
+            engine: audioEngine
             appWindow: root
         }
     }
@@ -136,18 +209,68 @@ Kirigami.ApplicationWindow {
     Component {
         id: albumsPageComponent
 
-        AlbumsPage {
-            albums: albumsModel
+        AlbumPage {
+            playlist: playlistModel
+            engine: audioEngine
+        }
+    }
+
+    Component {
+        id: queueViewComponent
+
+        QueueView {
+            playlist: playlistModel
+            engine: audioEngine
             appWindow: root
         }
     }
 
     Component {
-        id: albumPageComponent
+        id: visualizerViewComponent
 
-        AlbumPage {
+        VisualizerView {
+            engine: audioEngine
+            appWindow: root
+        }
+    }
+
+    Component {
+        id: wrappedViewComponent
+
+        WrappedView {
             playlist: playlistModel
             engine: audioEngine
+            appWindow: root
+        }
+    }
+
+    Component {
+        id: browserViewComponent
+
+        BrowserView {
+            playlist: playlistModel
+            engine: audioEngine
+            appWindow: root
+        }
+    }
+
+    Component {
+        id: coverFlowViewComponent
+
+        CoverFlowView {
+            playlist: playlistModel
+            engine: audioEngine
+            appWindow: root
+        }
+    }
+
+    Component {
+        id: gridViewModeComponent
+
+        GridViewMode {
+            playlist: playlistModel
+            engine: audioEngine
+            appWindow: root
         }
     }
 
@@ -178,14 +301,66 @@ Kirigami.ApplicationWindow {
                 onTriggered: root.showAlbums("")
             },
             Kirigami.Action {
-                text: i18n("Now Playing")
-                icon.name: "media-playback-start"
-                checked: pageStack.currentItem && pageStack.currentItem.pageName === "nowplaying"
-                onTriggered: root.showNowPlaying()
+                text: i18n("Queue")
+                icon.name: "view-media-playlist"
+                checked: pageStack.currentItem && pageStack.currentItem.pageName === "queue"
+                onTriggered: {
+                    if (pageStack.currentItem.pageName !== "queue") {
+                        pageStack.push(queueViewComponent);
+                    }
+                }
             },
             Kirigami.Action {
-                separator: true
+                text: i18n("Visualizer")
+                icon.name: "applications-multimedia"
+                checked: pageStack.currentItem && pageStack.currentItem.pageName === "visualizer"
+                onTriggered: {
+                    if (pageStack.currentItem.pageName !== "visualizer") {
+                        pageStack.push(visualizerViewComponent);
+                    }
+                }
             },
+            Kirigami.Action {
+                text: i18n("Wrapped")
+                icon.name: "view-statistics"
+                checked: pageStack.currentItem && pageStack.currentItem.pageName === "wrapped"
+                onTriggered: {
+                    if (pageStack.currentItem.pageName !== "wrapped") {
+                        pageStack.push(wrappedViewComponent);
+                    }
+                }
+            },
+            Kirigami.Action {
+                text: i18n("File Browser")
+                icon.name: "folder"
+                checked: pageStack.currentItem && pageStack.currentItem.pageName === "browser"
+                onTriggered: {
+                    if (pageStack.currentItem.pageName !== "browser") {
+                        pageStack.push(browserViewComponent);
+                    }
+                }
+            },
+            Kirigami.Action {
+                text: i18n("Cover Flow")
+                icon.name: "view-coverflow"
+                checked: pageStack.currentItem && pageStack.currentItem.pageName === "coverflow"
+                onTriggered: {
+                    if (pageStack.currentItem.pageName !== "coverflow") {
+                        pageStack.push(coverFlowViewComponent);
+                    }
+                }
+            },
+            Kirigami.Action {
+                text: i18n("Grid View")
+                icon.name: "view-list-icons"
+                checked: pageStack.currentItem && pageStack.currentItem.pageName === "grid"
+                onTriggered: {
+                    if (pageStack.currentItem.pageName !== "grid") {
+                        pageStack.push(gridViewModeComponent);
+                    }
+                }
+            },
+            Kirigami.ActionSeparator { },
             Kirigami.Action {
                 text: i18n("Add Music Files…")
                 icon.name: "list-add"
@@ -201,6 +376,11 @@ Kirigami.ApplicationWindow {
                 icon.name: "media-playlist-shuffle"
                 enabled: playlistModel.count > 0
                 onTriggered: root.shuffleAll()
+            },
+            Kirigami.Action {
+                text: i18n("Settings")
+                icon.name: "configure"
+                onTriggered: settingsWindow.show()
             }
         ]
     }
@@ -225,6 +405,117 @@ Kirigami.ApplicationWindow {
         fileMode: Dialogs.FileDialog.OpenFiles
         nameFilters: [root.audioNameFilter, i18n("All files (*)")]
         onAccepted: playlistModel.addFiles(selectedFiles)
+    }
+
+    // Settings window
+    Kirigami.SettingsWindow {
+        id: settingsWindow
+
+        title: i18n("Settings")
+
+        // General settings page
+        Kirigami.SettingsPage {
+            title: i18n("General")
+
+            Kirigami.FormLayout {
+                Kirigami.SettingsAction {
+                    key: "scan-on-startup"
+                    label: i18n("Scan music folder on startup")
+                    propertyName: "checked"
+                    component: QQC2.CheckBox {}
+                }
+
+                Kirigami.SettingsAction {
+                    key: "auto-play"
+                    label: i18n("Auto-play on startup")
+                    propertyName: "checked"
+                    component: QQC2.CheckBox {}
+                }
+            }
+        }
+
+        // Audio settings page
+        Kirigami.SettingsPage {
+            title: i18n("Audio")
+
+            Kirigami.FormLayout {
+                Kirigami.SettingsAction {
+                    key: "crossfade"
+                    label: i18n("Crossfade duration (seconds)")
+                    propertyName: "value"
+                    component: QQC2.SpinBox {
+                        from: 0
+                        to: 10
+                    }
+                }
+
+                Kirigami.SettingsAction {
+                    key: "replay-gain"
+                    label: i18n("Use ReplayGain")
+                    propertyName: "checked"
+                    component: QQC2.CheckBox {}
+                }
+            }
+        }
+
+        // Visualizer settings page
+        Kirigami.SettingsPage {
+            title: i18n("Visualizer")
+
+            Kirigami.FormLayout {
+                Kirigami.SettingsAction {
+                    key: "visualizer-style"
+                    label: i18n("Visualizer Style")
+                    propertyName: "currentIndex"
+                    component: QQC2.ComboBox {
+                        model: [i18n("Bars"), i18n("Wave Circle")]
+                    }
+                }
+
+                Kirigami.SettingsAction {
+                    key: "visualizer-bar-size"
+                    label: i18n("Bar Size")
+                    propertyName: "value"
+                    component: QQC2.SpinBox {
+                        from: 2
+                        to: 50
+                    }
+                }
+
+                Kirigami.SettingsAction {
+                    key: "visualizer-bar-gap"
+                    label: i18n("Bar Gap")
+                    propertyName: "value"
+                    component: QQC2.SpinBox {
+                        from: 0
+                        to: 20
+                    }
+                }
+            }
+        }
+
+        // Appearance settings page
+        Kirigami.SettingsPage {
+            title: i18n("Appearance")
+
+            Kirigami.FormLayout {
+                Kirigami.SettingsAction {
+                    key: "theme"
+                    label: i18n("Theme")
+                    propertyName: "currentIndex"
+                    component: QQC2.ComboBox {
+                        model: [i18n("System"), i18n("Light"), i18n("Dark")]
+                    }
+                }
+
+                Kirigami.SettingsAction {
+                    key: "show-album-art"
+                    label: i18n("Show album art in lists")
+                    propertyName: "checked"
+                    component: QQC2.CheckBox {}
+                }
+            }
+        }
     }
 
     // ------------------------------------------------- Now Playing footer bar
@@ -415,6 +706,20 @@ Kirigami.ApplicationWindow {
                 return; // let text fields and focused buttons handle Space
             }
             audioEngine.playPause();
+        }
+    }
+    Shortcut {
+        sequence: "Ctrl+Q"
+        onActivated: Qt.quit()
+    }
+    Shortcut {
+        sequence: "Ctrl+M"
+        onActivated: {
+            if (pageStack.currentItem.pageName === "visualizer") {
+                pageStack.pop();
+            } else {
+                pageStack.push(visualizerViewComponent);
+            }
         }
     }
 
