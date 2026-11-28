@@ -3,11 +3,17 @@
 #include "audioengine.h"
 
 #include "coverartprovider.h"
+#include "librarydatabase.h"
 
 #include <QCoreApplication>
 #include <QColor>
 #include <QRandomGenerator>
-#include <QSettings>
+#include <QStandardPaths>
+#include <QDir>
+
+#include <KConfig>
+#include <KConfigGroup>
+#include <KSharedConfig>
 
 AudioEngine *AudioEngine::s_instance = nullptr;
 
@@ -17,9 +23,15 @@ AudioEngine::AudioEngine(QObject *parent)
     , m_player(this)
     , m_audioOutput(this)
     , m_visualizer(new Visualizer(this))
+    , m_libraryDatabase(new LibraryDatabase(this))
 {
     s_instance = this;
     m_player.setAudioOutput(&m_audioOutput);
+    
+    // Initialize the library database (inspired by Quester 1's cache)
+    const QString dataDir = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
+    QDir().mkpath(dataDir);
+    m_libraryDatabase->initialize();
     // Qt's FFmpeg backend feeds decoded buffers to the buffer output while
     // QAudioOutput keeps rendering the sound; we tap them for the visualizer.
     m_player.setAudioBufferOutput(&m_bufferOutput);
@@ -440,6 +452,59 @@ Visualizer *AudioEngine::visualizer() const
     return m_visualizer;
 }
 
+LibraryDatabase *AudioEngine::libraryDatabase() const
+{
+    return m_libraryDatabase;
+}
+
+void AudioEngine::loadLibraryFromDatabase()
+{
+    if (!m_libraryDatabase || !m_playlist) {
+        return;
+    }
+    
+    const auto tracks = m_libraryDatabase->getAllTracks();
+    if (tracks.isEmpty()) {
+        return;
+    }
+    
+    QStringList paths;
+    QStringList titles;
+    QStringList artists;
+    QStringList albums;
+    QList<qlonglong> durations;
+    
+    paths.reserve(tracks.size());
+    titles.reserve(tracks.size());
+    artists.reserve(tracks.size());
+    albums.reserve(tracks.size());
+    durations.reserve(tracks.size());
+    
+    for (const auto &trackVar : tracks) {
+        const QVariantMap track = trackVar.toMap();
+        paths << track["path"].toString();
+        titles << track["title"].toString();
+        artists << track["artist"].toString();
+        albums << track["album"].toString();
+        durations << track["duration_ms"].toLongLong();
+    }
+    
+    m_playlist->restoreSession(paths, titles, artists, albums, durations);
+}
+
+void AudioEngine::saveLibraryToDatabase()
+{
+    if (!m_libraryDatabase || !m_playlist) {
+        return;
+    }
+    
+    const auto tracks = m_playlist->getAllTracks();
+    for (const auto &trackVar : tracks) {
+        const QVariantMap track = trackVar.toMap();
+        m_libraryDatabase->addTrack(track);
+    }
+}
+
 QColor AudioEngine::artworkAccentColor() const
 {
     return m_artworkAccentColor;
@@ -535,84 +600,42 @@ void AudioEngine::scheduleStateSave()
 
 void AudioEngine::saveState()
 {
-    // The library lives in its own file; the (frequently updated) playback
-    // position in a tiny one, so playing never rewrites the whole library.
+    // Library is saved to SQLite database; playback state goes to KConfig.
     if (m_playlistDirty && m_playlist) {
-        QSettings library(QSettings::IniFormat, QSettings::UserScope,
-                          QStringLiteral("quester2"), QStringLiteral("quester2"));
-        library.beginGroup(QStringLiteral("library"));
-        library.setValue(QStringLiteral("paths"), m_playlist->paths());
-        library.setValue(QStringLiteral("titles"), m_playlist->titles());
-        library.setValue(QStringLiteral("artists"), m_playlist->artists());
-        library.setValue(QStringLiteral("albums"), m_playlist->albums());
-        library.setValue(QStringLiteral("durationsMs"), QVariant::fromValue(m_playlist->durationsMs()));
-        library.setValue(QStringLiteral("currentRow"), m_currentIndex);
-        library.endGroup();
+        m_libraryDatabase->saveLibraryToDatabase(m_playlist);
         m_playlistDirty = false;
     }
-    QSettings playback(QSettings::IniFormat, QSettings::UserScope,
-                       QStringLiteral("quester2"), QStringLiteral("quester2-state"));
-    playback.beginGroup(QStringLiteral("playback"));
-    playback.setValue(QStringLiteral("positionMs"), m_player.position());
-    playback.setValue(QStringLiteral("currentRow"), m_currentIndex);
-    playback.setValue(QStringLiteral("volume"), m_audioOutput.volume());
-    playback.setValue(QStringLiteral("muted"), m_audioOutput.isMuted());
-    playback.setValue(QStringLiteral("shuffling"), m_shuffling);
-    playback.setValue(QStringLiteral("repeatMode"), static_cast<int>(m_repeatMode));
-    playback.endGroup();
+    
+    auto config = KSharedConfig::openConfig("quester2rc");
+    KConfigGroup playback(config, "Playback");
+    playback.writeEntry("positionMs", m_player.position());
+    playback.writeEntry("currentRow", m_currentIndex);
+    playback.writeEntry("volume", m_audioOutput.volume());
+    playback.writeEntry("muted", m_audioOutput.isMuted());
+    playback.writeEntry("shuffling", m_shuffling);
+    playback.writeEntry("repeatMode", static_cast<int>(m_repeatMode));
+    config->sync();
 }
 
 void AudioEngine::restoreState()
 {
-    QSettings playback(QSettings::IniFormat, QSettings::UserScope,
-                       QStringLiteral("quester2"), QStringLiteral("quester2-state"));
-    playback.beginGroup(QStringLiteral("playback"));
+    auto config = KSharedConfig::openConfig("quester2rc");
+    KConfigGroup playback(config, "Playback");
 
-    QSettings library(QSettings::IniFormat, QSettings::UserScope,
-                      QStringLiteral("quester2"), QStringLiteral("quester2"));
-
-    // Migration from versions before 2.1, which kept everything in the
-    // [playback] group of the library file. (Done before beginGroup() so
-    // plain relative keys address the file root.)
-    if (!playback.contains(QStringLiteral("volume"))
-        && library.contains(QStringLiteral("playback/paths"))) {
-        playback.setValue(QStringLiteral("volume"),
-                          library.value(QStringLiteral("playback/volume")).toDouble());
-        playback.setValue(QStringLiteral("muted"),
-                          library.value(QStringLiteral("playback/muted"), false).toBool());
-        playback.setValue(QStringLiteral("shuffling"),
-                          library.value(QStringLiteral("playback/shuffling"), false).toBool());
-        playback.setValue(QStringLiteral("repeatMode"),
-                          library.value(QStringLiteral("playback/repeatMode"), 0).toInt());
-        playback.setValue(QStringLiteral("currentRow"),
-                          library.value(QStringLiteral("playback/currentRow"), -1).toInt());
-        playback.setValue(QStringLiteral("positionMs"),
-                          library.value(QStringLiteral("playback/positionMs"), 0).toLongLong());
-    }
-
-    setVolume(playback.value(QStringLiteral("volume"), m_audioOutput.volume()).toDouble());
-    setMuted(playback.value(QStringLiteral("muted"), false).toBool());
-    setShuffling(playback.value(QStringLiteral("shuffling"), false).toBool());
-    const int repeatMode = playback.value(QStringLiteral("repeatMode"), 0).toInt();
+    setVolume(playback.readEntry("volume", m_audioOutput.volume()));
+    setMuted(playback.readEntry("muted", false));
+    setShuffling(playback.readEntry("shuffling", false));
+    const int repeatMode = playback.readEntry("repeatMode", 0);
     if (repeatMode >= 0 && repeatMode <= static_cast<int>(RepeatMode::All)) {
         setRepeatMode(static_cast<RepeatMode>(repeatMode));
     }
 
-    library.beginGroup(QStringLiteral("library"));
-    QStringList paths = library.value(QStringLiteral("paths")).toStringList();
-    QStringList titles = library.value(QStringLiteral("titles")).toStringList();
-    if (paths.isEmpty() || !m_playlist) {
-        return;
-    }
-    m_playlist->restoreSession(paths, titles,
-                               library.value(QStringLiteral("artists")).toStringList(),
-                               library.value(QStringLiteral("albums")).toStringList(),
-                               library.value(QStringLiteral("durationsMs"))
-                                   .value<QList<qlonglong>>());
+    // Load library from SQLite database
+    loadLibraryFromDatabase();
 
-    const int row = playback.value(QStringLiteral("currentRow"), -1).toInt();
-    const qlonglong positionMs = playback.value(QStringLiteral("positionMs"), 0).toLongLong();
-    const Track *track = m_playlist->trackAt(row);
+    const int row = playback.readEntry("currentRow", -1);
+    const qlonglong positionMs = playback.readEntry("positionMs", 0LL);
+    const Track *track = m_playlist ? m_playlist->trackAt(row) : nullptr;
     if (!track) {
         return;
     }

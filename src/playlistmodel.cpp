@@ -309,6 +309,24 @@ QList<qlonglong> PlaylistModel::durationsMs() const
     return result;
 }
 
+QVariantList PlaylistModel::getAllTracks() const
+{
+    QVariantList result;
+    result.reserve(static_cast<qsizetype>(m_tracks.size()));
+    for (const auto &track : m_tracks) {
+        QVariantMap trackMap;
+        trackMap["path"] = track->path;
+        trackMap["title"] = track->title;
+        trackMap["artist"] = track->artist;
+        trackMap["album"] = track->album;
+        trackMap["duration_ms"] = track->durationMs;
+        trackMap["cover_url"] = track->coverUrl.toString();
+        trackMap["art_file_url"] = track->artFileUrl.toString();
+        result.append(trackMap);
+    }
+    return result;
+}
+
 void PlaylistModel::restoreSession(const QStringList &paths, const QStringList &titles,
                                    const QStringList &artists, const QStringList &albums,
                                    const QList<qlonglong> &durationsMs)

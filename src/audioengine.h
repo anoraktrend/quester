@@ -12,6 +12,7 @@
 
 #include "playlistmodel.h"
 #include "visualizer.h"
+#include "librarydatabase.h"
 
 //! Playback engine wrapping QMediaPlayer + QAudioOutput.
 //!
@@ -50,6 +51,8 @@ class AudioEngine : public QObject
     Q_PROPERTY(QColor artworkAccentColor READ artworkAccentColor NOTIFY artworkColorsChanged)
     //! Darker companion of artworkAccentColor for gradients.
     Q_PROPERTY(QColor artworkDimColor READ artworkDimColor NOTIFY artworkColorsChanged)
+    //! Library database for persistent storage (inspired by Quester 1's cache).
+    Q_PROPERTY(LibraryDatabase *libraryDatabase READ libraryDatabase CONSTANT)
 
 public:
     enum class PlaybackState { Stopped, Playing, Paused };
@@ -122,6 +125,7 @@ private:
     void loadRow(int row);
     void advance(bool automatic);
     Visualizer *visualizer() const;
+    LibraryDatabase *libraryDatabase() const;
     void scheduleStateSave();
     void updateArtworkColors();
 
@@ -137,6 +141,7 @@ private:
     QMediaPlayer m_player;
     QAudioOutput m_audioOutput;
     Visualizer *m_visualizer = nullptr;
+    LibraryDatabase *m_libraryDatabase = nullptr;
     PlaylistModel *m_playlist = nullptr;
     int m_currentIndex = -1;
     bool m_shuffling = false;

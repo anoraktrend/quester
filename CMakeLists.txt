@@ -4,7 +4,7 @@
 cmake_minimum_required(VERSION 3.24)
 
 project(quester2
-    VERSION 2.2.0
+    VERSION 0.2.0
     DESCRIPTION "Lightweight Kirigami music player for the Plasma desktop"
     LANGUAGES CXX
 )
@@ -28,13 +28,17 @@ find_package(Qt6 ${QT_MIN_VERSION} REQUIRED COMPONENTS
     QuickControls2
     Multimedia
     DBus
+    Sql
 )
 
 find_package(KF6 ${KF_MIN_VERSION} REQUIRED COMPONENTS
     Kirigami
     I18n
+    I18nQml
     CoreAddons
     IconThemes
+    Config
+    ConfigWidgets
 )
 
 qt_standard_project_setup(REQUIRES 6.8)
@@ -46,6 +50,7 @@ set(quester2_sources
     src/audioengine.cpp
     src/browsemodels.cpp
     src/coverartprovider.cpp
+    src/librarydatabase.cpp
     src/libraryfilterproxy.cpp
     src/main.cpp
     src/mpris.cpp
@@ -62,6 +67,7 @@ qt_add_qml_module(quester2
         src/audioengine.h
         src/browsemodels.h
         src/coverartprovider.h
+        src/librarydatabase.h
         src/libraryfilterproxy.h
         src/mpris.h
         src/playlistmodel.h
@@ -96,11 +102,14 @@ target_link_libraries(quester2 PRIVATE
     Qt6::QuickControls2
     Qt6::Multimedia
     Qt6::DBus
+    Qt6::Sql
     KF6::Kirigami
     KF6::I18n
     KF6::I18nQml
     KF6::CoreAddons
     KF6::IconThemes
+    KF6::Config
+    KF6::ConfigWidgets
 )
 
 install(TARGETS quester2 ${KDE_INSTALL_TARGETS_DEFAULT_ARGS})

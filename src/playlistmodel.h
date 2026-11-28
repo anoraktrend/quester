@@ -85,6 +85,8 @@ public:
     Q_INVOKABLE QStringList artists() const;
     Q_INVOKABLE QStringList albums() const;
     Q_INVOKABLE QList<qlonglong> durationsMs() const;
+    //! Returns all tracks as QVariantMaps for database storage.
+    Q_INVOKABLE QVariantList getAllTracks() const;
     //! Restores tracks with already-known metadata; files that still exist
     //! are inserted without queuing them for scanning, so large libraries
     //! reappear instantly. Missing files are skipped.
