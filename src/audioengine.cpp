@@ -5,6 +5,7 @@
 #include "coverartprovider.h"
 
 #include <QCoreApplication>
+#include <QColor>
 #include <QRandomGenerator>
 #include <QSettings>
 
@@ -80,6 +81,7 @@ AudioEngine::AudioEngine(QObject *parent)
     connect(this, &AudioEngine::mutedChanged, this, &AudioEngine::scheduleStateSave);
     connect(this, &AudioEngine::shufflingChanged, this, &AudioEngine::scheduleStateSave);
     connect(this, &AudioEngine::repeatModeChanged, this, &AudioEngine::scheduleStateSave);
+    connect(this, &AudioEngine::currentTrackChanged, this, &AudioEngine::updateArtworkColors);
 }
 
 AudioEngine::~AudioEngine()
@@ -436,6 +438,94 @@ const Track *AudioEngine::currentTrack() const
 Visualizer *AudioEngine::visualizer() const
 {
     return m_visualizer;
+}
+
+QColor AudioEngine::artworkAccentColor() const
+{
+    return m_artworkAccentColor;
+}
+
+QColor AudioEngine::artworkDimColor() const
+{
+    return m_artworkDimColor;
+}
+
+void AudioEngine::updateArtworkColors()
+{
+    const Track *track = currentTrack();
+    QImage artwork = track ? track->cover : QImage();
+    if (artwork.isNull() && track && !track->artFileUrl.isEmpty()) {
+        // Restored sessions keep covers on disk; load a copy for analysis.
+        artwork = QImage(track->artFileUrl.toLocalFile());
+    }
+
+    if (artwork.isNull()) {
+        if (m_artworkAccentColor.isValid() || m_artworkDimColor.isValid()) {
+            m_artworkAccentColor = QColor();
+            m_artworkDimColor = QColor();
+            Q_EMIT artworkColorsChanged();
+        }
+        return;
+    }
+
+    // Quantize into hue buckets weighted by saturation*value and keep the
+    // most vibrant one; the accent is the average color of that bucket.
+    artwork = artwork.scaled(32, 32, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+    qreal bestScore = 0.0;
+    QColor bestColor;
+    qreal bucketHueSum[12] = {};
+    qreal bucketSatSum[12] = {};
+    qreal bucketValSum[12] = {};
+    int bucketCount[12] = {};
+    for (int y = 0; y < artwork.height(); ++y) {
+        for (int x = 0; x < artwork.width(); ++x) {
+            const QColor color = artwork.pixelColor(x, y);
+            float hue = 0.0f;
+            float saturation = 0.0f;
+            float value = 0.0f;
+            color.getHsvF(&hue, &saturation, &value);
+            if (hue < 0.0) {
+                continue; // achromatic pixel
+            }
+            const int bucket = qBound(0, int(hue * 12.0), 11);
+            const qreal weight = saturation * value;
+            if (weight <= 0.05) {
+                continue;
+            }
+            bucketHueSum[bucket] += hue;
+            bucketSatSum[bucket] += saturation;
+            bucketValSum[bucket] += value;
+            ++bucketCount[bucket];
+            const qreal score = weight;
+            if (score > bestScore) {
+                bestScore = score;
+                bestColor = color;
+            }
+        }
+    }
+
+    QColor accent;
+    if (!bestColor.isValid()) {
+        accent = QColor(); // monochrome artwork: no meaningful accent
+    } else {
+        // Average the winning bucket for a stable, representative color.
+        const int bucket = qBound(0, int(bestColor.hueF() * 12.0), 11);
+        if (bucketCount[bucket] > 0) {
+            const qreal count = bucketCount[bucket];
+            accent.setHsvF(bucketHueSum[bucket] / count,
+                           qBound<qreal>(0.35, bucketSatSum[bucket] / count, 1.0),
+                           qBound<qreal>(0.45, bucketValSum[bucket] / count, 1.0));
+        } else {
+            accent = bestColor;
+        }
+    }
+
+    const QColor dim = accent.isValid() ? accent.darker(135) : QColor();
+    if (accent != m_artworkAccentColor || dim != m_artworkDimColor) {
+        m_artworkAccentColor = accent;
+        m_artworkDimColor = dim;
+        Q_EMIT artworkColorsChanged();
+    }
 }
 
 void AudioEngine::scheduleStateSave()

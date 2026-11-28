@@ -41,9 +41,33 @@ Kirigami.ApplicationWindow {
     }
 
     function showNowPlaying() {
-        if (pageStack.depth === 1) {
-            pageStack.push(nowPlayingPageComponent);
+        if (pageStack.currentItem && pageStack.currentItem.pageName === "nowplaying") {
+            return;
         }
+        pageStack.push(nowPlayingPageComponent);
+    }
+
+    function showArtists() {
+        showLibrary();
+        if (pageStack.currentItem.pageName !== "artists") {
+            pageStack.push(artistsPageComponent);
+        }
+    }
+
+    function showAlbums(artist) {
+        showLibrary();
+        albumsModel.artist = artist || "";
+        if (pageStack.currentItem.pageName !== "albums") {
+            pageStack.push(albumsPageComponent);
+        }
+    }
+
+    function openAlbumsForArtist(artist) {
+        showAlbums(artist);
+    }
+
+    function openAlbum(albumArtist, albumName) {
+        pageStack.push(albumPageComponent, { artist: albumArtist, album: albumName });
     }
 
     function shuffleAll() {
@@ -81,10 +105,47 @@ Kirigami.ApplicationWindow {
         playlist: playlistModel
     }
 
+    ArtistsModel {
+        id: artistsModel
+        sourceModel: playlistModel
+    }
+
+    AlbumsModel {
+        id: albumsModel
+        sourceModel: playlistModel
+    }
+
     Component {
         id: nowPlayingPageComponent
 
         NowPlayingPage {
+            engine: audioEngine
+        }
+    }
+
+    Component {
+        id: artistsPageComponent
+
+        ArtistsPage {
+            artists: artistsModel
+            appWindow: root
+        }
+    }
+
+    Component {
+        id: albumsPageComponent
+
+        AlbumsPage {
+            albums: albumsModel
+            appWindow: root
+        }
+    }
+
+    Component {
+        id: albumPageComponent
+
+        AlbumPage {
+            playlist: playlistModel
             engine: audioEngine
         }
     }
@@ -100,13 +161,25 @@ Kirigami.ApplicationWindow {
             Kirigami.Action {
                 text: i18n("Music Library")
                 icon.name: "folder-music"
-                checked: pageStack.depth === 1
+                checked: pageStack.depth === 1 && pageStack.currentItem && pageStack.currentItem.pageName === "library"
                 onTriggered: root.showLibrary()
+            },
+            Kirigami.Action {
+                text: i18n("Artists")
+                icon.name: "view-media-artist"
+                checked: pageStack.currentItem && pageStack.currentItem.pageName === "artists"
+                onTriggered: root.showArtists()
+            },
+            Kirigami.Action {
+                text: i18n("Albums")
+                icon.name: "media-album-track"
+                checked: pageStack.currentItem && pageStack.currentItem.pageName === "albums"
+                onTriggered: root.showAlbums("")
             },
             Kirigami.Action {
                 text: i18n("Now Playing")
                 icon.name: "media-playback-start"
-                checked: pageStack.depth > 1
+                checked: pageStack.currentItem && pageStack.currentItem.pageName === "nowplaying"
                 onTriggered: root.showNowPlaying()
             },
             Kirigami.Action {
@@ -161,26 +234,13 @@ Kirigami.ApplicationWindow {
         contentItem: RowLayout {
             spacing: Kirigami.Units.smallSpacing
 
-            // Mini album art, falling back to a disc icon.
-            Item {
-                Layout.preferredWidth: Kirigami.Units.iconSizes.large
-                Layout.preferredHeight: Kirigami.Units.iconSizes.large
+            // iPod-style album art with reflection; slides only on album change.
+            CoverCarousel {
+                id: footerCarousel
 
-                Image {
-                    id: footerCover
-
-                    anchors.fill: parent
-                    source: audioEngine.hasCurrent ? audioEngine.currentCover : ""
-                    visible: audioEngine.hasCurrent && source.toString() !== "" && status !== Image.Error
-                    fillMode: Image.PreserveAspectFit
-                    asynchronous: true
-                    sourceSize: Qt.size(Kirigami.Units.iconSizes.large * 2, Kirigami.Units.iconSizes.large * 2)
-                }
-                Kirigami.Icon {
-                    anchors.fill: parent
-                    source: "media-optical-audio"
-                    visible: !footerCover.visible
-                }
+                queue: playlistModel
+                currentIndex: audioEngine.currentIndex
+                size: Kirigami.Units.iconSizes.large
             }
 
             // Track title and artist.
@@ -331,6 +391,28 @@ Kirigami.ApplicationWindow {
 
         background: Rectangle {
             color: Kirigami.Theme.alternateBackgroundColor
+        }
+    }
+
+    // Global keyboard navigation.
+    Shortcut {
+        sequence: "Ctrl+F"
+        onActivated: {
+            root.showLibrary();
+            if (pageStack.currentItem && pageStack.currentItem.focusSearch) {
+                pageStack.currentItem.focusSearch();
+            }
+        }
+    }
+    Shortcut {
+        sequence: "Space"
+        onActivated: {
+            const focusItem = root.activeFocusItem;
+            if (focusItem && (focusItem instanceof TextInput || focusItem instanceof TextEdit
+                              || focusItem instanceof QQC2.AbstractButton)) {
+                return; // let text fields and focused buttons handle Space
+            }
+            audioEngine.playPause();
         }
     }
 

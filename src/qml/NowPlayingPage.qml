@@ -12,6 +12,8 @@ Kirigami.Page {
 
     required property AudioEngine engine
 
+    property string pageName: "nowplaying"
+
     title: i18n("Now Playing")
 
     Component.onCompleted: {
@@ -68,7 +70,8 @@ Kirigami.Page {
             Layout.fillWidth: true
             spacing: Kirigami.Units.smallSpacing
 
-            // Real-time spectrum, fed by QAudioBufferOutput from the engine.
+            // Real-time spectrum, fed by QAudioBufferOutput from the engine and
+            // tinted with the accent color extracted from the album art.
             Canvas {
                 id: spectrum
 
@@ -77,8 +80,9 @@ Kirigami.Page {
                 visible: root.engine && root.engine.hasCurrent
                 antialiasing: true
 
-                readonly property color barColor: Kirigami.Theme.highlightColor
-                onBarColorChanged: requestPaint()
+                readonly property color accentColor: root.engine && root.engine.artworkAccentColor.isValid
+                    ? root.engine.artworkAccentColor : Kirigami.Theme.highlightColor
+                onAccentColorChanged: requestPaint()
 
                 onPaint: {
                     const ctx = getContext("2d");
@@ -91,14 +95,19 @@ Kirigami.Page {
                     if (count === 0) {
                         return;
                     }
+                    const gradient = ctx.createLinearGradient(0, 0, 0, height);
+                    gradient.addColorStop(0, spectrum.accentColor);
+                    gradient.addColorStop(1, Qt.darker(spectrum.accentColor, 1.4));
+                    ctx.fillStyle = gradient;
                     const gap = 2;
                     const barWidth = Math.max(2, (width - gap * (count - 1)) / count);
                     for (let i = 0; i < count; i++) {
                         const v = Math.min(1, Math.max(0, values[i]));
                         const h = Math.max(2, v * (height - 2));
-                        ctx.fillStyle = Qt.rgba(spectrum.barColor.r, spectrum.barColor.g, spectrum.barColor.b, 0.35 + 0.65 * v);
+                        ctx.globalAlpha = 0.4 + 0.6 * v;
                         ctx.fillRect(i * (barWidth + gap), (height - h) / 2, barWidth, h);
                     }
+                    ctx.globalAlpha = 1;
                 }
 
                 Connections {

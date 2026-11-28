@@ -94,6 +94,10 @@ public:
 
     //! Used by CoverArtProvider; returns the embedded artwork of \p path.
     QImage coverFor(const QString &path) const;
+    //! Cover image:// URL of the track at \p row (empty when none).
+    Q_INVOKABLE QUrl coverUrlFor(int row) const;
+    //! Stable identity of the album at \p row (artist + album).
+    Q_INVOKABLE QString albumKeyFor(int row) const;
     //! Used by AudioEngine and the MPRIS service; may return nullptr.
     const Track *trackAt(int row) const;
 

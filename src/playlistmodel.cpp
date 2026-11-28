@@ -218,6 +218,21 @@ QImage PlaylistModel::coverFor(const QString &path) const
     return QImage();
 }
 
+QUrl PlaylistModel::coverUrlFor(int row) const
+{
+    const Track *track = trackAt(row);
+    return track ? track->coverUrl : QUrl();
+}
+
+QString PlaylistModel::albumKeyFor(int row) const
+{
+    const Track *track = trackAt(row);
+    if (!track) {
+        return QString();
+    }
+    return track->artist + QLatin1Char('\x1F') + track->album;
+}
+
 QStringList PlaylistModel::paths() const
 {
     QStringList result;

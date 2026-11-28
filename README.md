@@ -8,15 +8,20 @@ Plasma over MPRIS (media keys, the media controller applet, …).
 ## Features
 
 - Kirigami UI that follows your Plasma color scheme, fonts, and icons
-- Music Library and Now Playing views (GlobalDrawer navigation)
+- Music Library, Artists, Albums, and Now Playing views (GlobalDrawer navigation)
+- Live search (Ctrl+F), sort modes, and section headers for large libraries
 - Play, pause, stop, next, previous, seek, shuffle, and repeat
+- Space toggles playback from anywhere
 - Automatic scan of `XDG_MUSIC_DIR`, plus folder/file pickers
 - `mp3`, `flac`, `ogg`, `oga`, `opus`, `wav`, and `m4a` support
 - Metadata and embedded cover art via `QMediaMetaData` (filename and
   `media-optical-audio` fallbacks included)
 - Now Playing bar with album art, transport controls, seek and volume sliders
 - Real-time 60 FPS spectrum visualizer in the Now Playing view, fed by
-  `QAudioBufferOutput` (Hann-windowed FFT, log-spaced bands)
+  `QAudioBufferOutput` (Hann-windowed FFT, log-spaced bands) and tinted with
+  an accent color extracted from the current album art
+- iPod-style footer cover with glass shine and mirrored reflection that
+  transitions only when playback moves to a different album
 - MPRIS2 D-Bus interface (`org.mpris.MediaPlayer2.quester2`) for the Plasma
   Media Controller widget and hardware media keys
 - Session persistence with `QSettings`: playlist, volume, shuffle/repeat,

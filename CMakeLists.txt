@@ -44,7 +44,9 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 set(quester2_sources
     src/audioengine.cpp
+    src/browsemodels.cpp
     src/coverartprovider.cpp
+    src/libraryfilterproxy.cpp
     src/main.cpp
     src/mpris.cpp
     src/playlistmodel.cpp
@@ -58,14 +60,21 @@ qt_add_qml_module(quester2
     VERSION 2.0
     SOURCES
         src/audioengine.h
+        src/browsemodels.h
         src/coverartprovider.h
+        src/libraryfilterproxy.h
         src/mpris.h
         src/playlistmodel.h
         src/visualizer.h
     QML_FILES
+        src/qml/AlbumPage.qml
+        src/qml/AlbumsPage.qml
+        src/qml/ArtistsPage.qml
+        src/qml/CoverCarousel.qml
         src/qml/Main.qml
         src/qml/LibraryPage.qml
         src/qml/NowPlayingPage.qml
+        src/qml/TrackDelegate.qml
 )
 
 # The generated QML type registration file includes our headers by basename.

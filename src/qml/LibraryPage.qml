@@ -6,9 +6,11 @@ import QtQuick.Controls as QQC2
 import QtQuick.Layouts
 import org.kde.kirigami as Kirigami
 
-//! The music library: a fast, scrollable list of all known tracks.
+//! The music library: searchable, sortable, and sectioned list of all tracks.
 Kirigami.ScrollablePage {
     id: root
+
+    property string pageName: "library"
 
     required property PlaylistModel playlist
     required property AudioEngine engine
@@ -16,120 +18,72 @@ Kirigami.ScrollablePage {
 
     title: i18n("Music Library")
 
-    actions: [
-        Kirigami.Action {
-            text: i18n("Add Music Files…")
-            icon.name: "list-add"
-            enabled: root.appWindow !== null
-            onTriggered: root.appWindow.showAddFilesDialog()
-        },
-        Kirigami.Action {
-            text: i18n("Add Music Folder…")
-            icon.name: "folder-open"
-            enabled: root.appWindow !== null
-            onTriggered: root.appWindow.showAddFolderDialog()
-        },
-        Kirigami.Action {
-            text: i18n("Shuffle & Play")
-            icon.name: "media-playlist-shuffle"
-            enabled: root.playlist && root.playlist.count > 0
-            onTriggered: root.appWindow.shuffleAll()
+    function focusSearch() {
+        searchField.forceActiveFocus();
+    }
+
+    LibraryFilterProxyModel {
+        id: libraryProxy
+
+        sourceModel: root.playlist
+        sortMode: sortModeCombo.currentIndex
+    }
+
+    header: QQC2.Control {
+        padding: Kirigami.Units.smallSpacing
+
+        contentItem: RowLayout {
+            spacing: Kirigami.Units.smallSpacing
+
+            Kirigami.SearchField {
+                id: searchField
+
+                Layout.fillWidth: true
+                placeholderText: i18n("Search title, artist, or album…")
+                onTextChanged: libraryProxy.searchText = text
+            }
+            QQC2.Label {
+                visible: libraryProxy.searchText.length > 0
+                text: i18np("%1 result", "%1 results", libraryProxy.count)
+                color: Kirigami.Theme.disabledTextColor
+            }
+            QQC2.ComboBox {
+                id: sortModeCombo
+
+                Layout.preferredWidth: Kirigami.Units.gridUnit * 9
+                textRole: "text"
+                model: [
+                    { text: i18n("Library order") },
+                    { text: i18n("Title") },
+                    { text: i18n("Artist") },
+                    { text: i18n("Album") },
+                    { text: i18n("Duration") }
+                ]
+                onActivated: libraryProxy.sortMode = currentIndex
+            }
         }
-    ]
+    }
 
     ListView {
         id: trackList
 
-        model: root.playlist
+        model: libraryProxy
         reuseItems: true
 
-        delegate: QQC2.ItemDelegate {
-            id: trackDelegate
+        section.property: libraryProxy.sectionsEnabled ? "section" : ""
+        section.criteria: ViewSection.FullString
+        section.delegate: Kirigami.ListSectionHeader {
+            required property string section
 
-            required property int index
-            required property url coverUrl
-            required property string title
-            required property string artist
-            required property string album
-            required property string durationText
-
-            readonly property bool isCurrent: root.engine !== null && index === root.engine.currentIndex
-
+            label: section
             width: ListView.view ? ListView.view.width : 0
+        }
 
-            highlighted: trackDelegate.isCurrent
-            onClicked: root.engine.play(trackDelegate.index)
-
-            TapHandler {
-                acceptedButtons: Qt.RightButton
-                onTapped: contextMenu.popup()
-            }
-
-            QQC2.Menu {
-                id: contextMenu
-
-                QQC2.MenuItem {
-                    text: i18n("Play")
-                    icon.name: "media-playback-start"
-                    onTriggered: root.engine.play(trackDelegate.index)
-                }
-                QQC2.MenuItem {
-                    text: i18n("Remove from Library")
-                    icon.name: "list-remove"
-                    onTriggered: root.playlist.removeRow(trackDelegate.index)
-                }
-            }
-
-            contentItem: RowLayout {
-                spacing: Kirigami.Units.smallSpacing
-
-                // Embedded cover art, falling back to a disc icon.
-                Item {
-                    Layout.preferredWidth: Kirigami.Units.iconSizes.medium
-                    Layout.preferredHeight: Kirigami.Units.iconSizes.medium
-
-                    Image {
-                        id: coverImage
-
-                        anchors.fill: parent
-                        source: trackDelegate.coverUrl
-                        visible: source.toString() !== "" && status !== Image.Error
-                        fillMode: Image.PreserveAspectFit
-                        asynchronous: true
-                        sourceSize: Qt.size(Kirigami.Units.iconSizes.medium * 2, Kirigami.Units.iconSizes.medium * 2)
-                    }
-                    Kirigami.Icon {
-                        anchors.fill: parent
-                        source: "media-optical-audio"
-                        visible: !coverImage.visible
-                    }
-                }
-
-                ColumnLayout {
-                    Layout.fillWidth: true
-                    spacing: 0
-
-                    QQC2.Label {
-                        Layout.fillWidth: true
-                        text: trackDelegate.title
-                        elide: Text.ElideRight
-                        font.weight: trackDelegate.isCurrent ? Font.DemiBold : Font.Normal
-                        color: trackDelegate.isCurrent ? Kirigami.Theme.highlightedTextColor : Kirigami.Theme.textColor
-                    }
-                    QQC2.Label {
-                        Layout.fillWidth: true
-                        text: trackDelegate.artist + " — " + trackDelegate.album
-                        elide: Text.ElideRight
-                        color: trackDelegate.isCurrent ? Kirigami.Theme.highlightedTextColor : Kirigami.Theme.disabledTextColor
-                        opacity: trackDelegate.isCurrent ? 0.9 : 1
-                    }
-                }
-
-                QQC2.Label {
-                    text: trackDelegate.durationText
-                    color: trackDelegate.isCurrent ? Kirigami.Theme.highlightedTextColor : Kirigami.Theme.disabledTextColor
-                }
-            }
+        delegate: TrackDelegate {
+            proxy: libraryProxy
+            engine: root.engine
+            playlist: root.playlist
+            width: ListView.view ? ListView.view.width : 0
         }
 
         Kirigami.PlaceholderMessage {
@@ -137,16 +91,26 @@ Kirigami.ScrollablePage {
             width: parent.width - (Kirigami.Units.largeSpacing * 4)
             visible: trackList.count === 0
             icon.name: "audio-x-generic"
-            text: root.playlist && root.playlist.scanning ? i18n("Scanning your music library…") : i18n("No music in your library")
-            explanation: root.playlist && root.playlist.scanning
-                ? i18n("Reading metadata from your music folders. This may take a moment.")
-                : i18n("Add some music to get started.")
+            text: root.playlist && root.playlist.count > 0 ? i18n("No matches")
+                : root.playlist && root.playlist.scanning ? i18n("Scanning your music library…")
+                : i18n("No music in your library")
+            explanation: root.playlist && root.playlist.count > 0
+                ? i18n("Try a different search, or switch the sort mode.")
+                : root.playlist && root.playlist.scanning
+                    ? i18n("Reading metadata from your music folders. This may take a moment.")
+                    : i18n("Add some music to get started.")
 
             helpfulAction: Kirigami.Action {
-                text: i18n("Add Music Folder…")
-                icon.name: "folder-open"
-                visible: root.playlist && !root.playlist.scanning
-                onTriggered: root.appWindow.showAddFolderDialog()
+                text: root.playlist && root.playlist.count > 0 ? i18n("Clear Search") : i18n("Add Music Folder…")
+                icon.name: root.playlist && root.playlist.count > 0 ? "edit-clear-all" : "folder-open"
+                visible: root.playlist && (root.playlist.count > 0 || !root.playlist.scanning)
+                onTriggered: {
+                    if (root.playlist && root.playlist.count > 0) {
+                        searchField.text = "";
+                    } else {
+                        root.appWindow.showAddFolderDialog();
+                    }
+                }
             }
         }
     }

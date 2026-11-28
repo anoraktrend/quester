@@ -45,6 +45,11 @@ class AudioEngine : public QObject
     Q_PROPERTY(bool muted READ muted WRITE setMuted NOTIFY mutedChanged)
     //! Real-time spectrum data for the Now Playing visualizer.
     Q_PROPERTY(Visualizer *visualizer READ visualizer CONSTANT)
+    //! Accent color extracted from the current track's artwork (invalid when
+    //! no artwork is available; QML falls back to the theme highlight).
+    Q_PROPERTY(QColor artworkAccentColor READ artworkAccentColor NOTIFY artworkColorsChanged)
+    //! Darker companion of artworkAccentColor for gradients.
+    Q_PROPERTY(QColor artworkDimColor READ artworkDimColor NOTIFY artworkColorsChanged)
 
 public:
     enum class PlaybackState { Stopped, Playing, Paused };
@@ -108,6 +113,7 @@ Q_SIGNALS:
     void repeatModeChanged();
     void volumeChanged();
     void mutedChanged();
+    void artworkColorsChanged();
     //! Emitted whenever playback jumps (explicit seek or track change).
     //! Used by the MPRIS service for its Seeked signal.
     void sought(qlonglong positionMs);
@@ -117,6 +123,13 @@ private:
     void advance(bool automatic);
     Visualizer *visualizer() const;
     void scheduleStateSave();
+    void updateArtworkColors();
+
+public:
+    QColor artworkAccentColor() const;
+    QColor artworkDimColor() const;
+
+private:
 
     // NOTE: m_bufferOutput must be declared before m_player: QMediaPlayer
     // keeps a pointer to it and members are destroyed in reverse order.
@@ -133,6 +146,8 @@ private:
     qlonglong m_pendingRestorePosition = 0;
     QTimer m_saveTimer;      //!< debounced save of settings changes
     QTimer m_positionTimer;  //!< periodic position persistence while playing
+    QColor m_artworkAccentColor;
+    QColor m_artworkDimColor;
 
     static AudioEngine *s_instance;
 };
