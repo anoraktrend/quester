@@ -25,6 +25,7 @@ jobs:
 
       - name: Set up KDE Craft
         run: |
+          unset ANDROID_HOME ANDROID_SDK_ROOT ANDROID_NDK ANDROID_NDK_HOME
           curl --fail --location \
             https://raw.githubusercontent.com/KDE/craft/master/setup/CraftBootstrap.py \
             --output "$RUNNER_TEMP/CraftBootstrap.py"
@@ -34,6 +35,7 @@ jobs:
 
       - name: Install KDE dependencies
         run: |
+          unset ANDROID_HOME ANDROID_SDK_ROOT ANDROID_NDK ANDROID_NDK_HOME
           source "$HOME/CraftRoot/craft/craftenv.sh"
           for package in kirigami kconfig kconfigwidgets kcoreaddons kdbusaddons \
             kglobalaccel ki18n knotifications kstatusnotifieritem kwidgetsaddons \
@@ -44,6 +46,7 @@ jobs:
       - name: Build and package
         id: package
         run: |
+          unset ANDROID_HOME ANDROID_SDK_ROOT ANDROID_NDK ANDROID_NDK_HOME
           source "$HOME/CraftRoot/craft/craftenv.sh"
           architecture="$(uname -m)"
           version="${GITHUB_REF_NAME//\//-}"
