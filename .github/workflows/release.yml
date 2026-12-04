@@ -48,6 +48,7 @@ jobs:
         run: |
           unset ANDROID_HOME ANDROID_SDK_ROOT ANDROID_NDK ANDROID_NDK_HOME
           source "$HOME/CraftRoot/craft/craftenv.sh"
+          cd "$GITHUB_WORKSPACE"
           architecture="$(uname -m)"
           version="${GITHUB_REF_NAME//\//-}"
           echo "architecture=$architecture" >> "$GITHUB_OUTPUT"
