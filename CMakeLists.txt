@@ -83,7 +83,7 @@ if(UNIX AND NOT APPLE AND NOT ANDROID)
 endif()
 
 # TagLib for metadata
-find_package(TagLib 2.0 REQUIRED)
+find_package(Taglib 2.0 REQUIRED)
 
 # Prefer libunwind for crash backtraces when available.
 find_package(PkgConfig QUIET)
@@ -164,7 +164,7 @@ target_link_libraries(QuesterLibrary PRIVATE
     Qt6::Sql
     Qt6::Network
     Qt6::Xml
-    TagLib::TagLib
+    Taglib::Taglib
     KF6::CoreAddons
     KF6::KIOCore
     KF6::KIOWidgets
