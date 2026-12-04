@@ -70,7 +70,6 @@ find_package(KF6 6.8 REQUIRED COMPONENTS
     ConfigWidgets
     CoreAddons
     DBusAddons
-    GlobalAccel
     I18n
     Notifications
     StatusNotifierItem
@@ -283,7 +282,6 @@ target_link_libraries(quester PRIVATE
     KF6::Kirigami
     KF6::CoreAddons
     KF6::DBusAddons
-    KF6::GlobalAccel
     KF6::I18n
     KF6::Notifications
     KF6::StatusNotifierItem
