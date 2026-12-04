@@ -616,7 +616,7 @@ Kirigami.ApplicationWindow {
                 icon.name: "go-previous"
                 visible: coverFlow.state === "playlistsView"
                 onTriggered: coverFlow.state = coverFlow.playlistReturnView
-            },
+            }
 
         ]
 

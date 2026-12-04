@@ -86,6 +86,12 @@ endif()
 # TagLib for metadata
 find_package(TagLib 2.0 REQUIRED)
 
+# Prefer libunwind for crash backtraces when available.
+find_package(PkgConfig QUIET)
+if(PkgConfig_FOUND)
+    pkg_check_modules(LIBUNWIND QUIET IMPORTED_TARGET libunwind)
+endif()
+
 # Linux audio (PulseAudio/PipeWire)
 if(UNIX AND NOT APPLE)
     pkg_check_modules(PULSEAUDIO REQUIRED IMPORTED_TARGET libpulse)
@@ -101,28 +107,17 @@ if(APPLE)
     message(STATUS "Apple platform - using Accelerate FFT")
     set(GIST_USE_FFT "ACCELERATE")
 elseif(UNIX AND NOT ANDROID)
-    find_package(PkgConfig QUIET)
-    if(PkgConfig_FOUND)
-        pkg_check_modules(FFTW3 QUIET libfftw3)
-    endif()
-    if(NOT FFTW3_FOUND)
-        find_package(FFTW3 QUIET)
-    endif()
-    if(NOT FFTW3_FOUND AND EXISTS "/usr/include/fftw3.h")
-        message(STATUS "FFTW3 found manually")
-        set(FFTW3_FOUND TRUE)
-        set(FFTW3_INCLUDE_DIRS "/usr/include")
-        set(FFTW3_LIBRARIES "/usr/lib/libfftw3.so")
-    endif()
+    find_path(FFTW3_INCLUDE_DIR fftw3.h)
+    find_library(FFTW3_LIBRARY NAMES fftw3)
 
-    if(FFTW3_FOUND)
+    if(FFTW3_INCLUDE_DIR AND FFTW3_LIBRARY)
         message(STATUS "Using FFTW")
         set(GIST_USE_FFT "FFTW")
-        if(NOT TARGET FFTW3::FFTW AND FFTW3_LIBRARIES)
-            add_library(FFTW3::FFTW STATIC IMPORTED)
+        if(NOT TARGET FFTW3::FFTW)
+            add_library(FFTW3::FFTW UNKNOWN IMPORTED)
             set_target_properties(FFTW3::FFTW PROPERTIES
-                IMPORTED_LOCATION "${FFTW3_LIBRARIES}"
-                INTERFACE_INCLUDE_DIRECTORIES "${FFTW3_INCLUDE_DIRS}"
+                IMPORTED_LOCATION "${FFTW3_LIBRARY}"
+                INTERFACE_INCLUDE_DIRECTORIES "${FFTW3_INCLUDE_DIR}"
             )
         endif()
     else()
@@ -327,6 +322,12 @@ else()
         "-framework AudioToolbox"
         "-framework Accelerate"
     )
+endif()
+
+if(TARGET PkgConfig::LIBUNWIND)
+    message(STATUS "Using libunwind for crash backtraces")
+    target_link_libraries(quester PRIVATE PkgConfig::LIBUNWIND)
+    target_compile_definitions(quester PRIVATE QUESTER_USE_LIBUNWIND)
 endif()
 
 # =============================================================================

@@ -52,14 +52,24 @@
 #include <QDir>
 #include <QMutex>
 #include <csignal>
+#include <cstdint>
+#if defined(QUESTER_USE_LIBUNWIND)
+#define UNW_LOCAL_ONLY
+#include <libunwind.h>
+#endif
+#if __has_include(<execinfo.h>)
 #include <execinfo.h>
+#define QUESTER_HAS_EXECINFO 1
+#endif
 
 using namespace Qt::StringLiterals;
 
 constexpr int DEFAULT_ICON_SIZE = 32;
 constexpr int BLUR_THUMB_SIZE = 64;
 
+#if defined(QUESTER_USE_LIBUNWIND) || defined(QUESTER_HAS_EXECINFO)
 const int BACKTRACE_SIZE = 64;
+#endif
 const int MAX_LOG_FILES = 5;
 const int SOCKET_TIMEOUT_MS = 500;
 const int WRITE_TIMEOUT_MS = 1000;
@@ -111,6 +121,24 @@ static std::unique_ptr<QFile> g_logFile; // NOLINT(cppcoreguidelines-avoid-non-c
 static QMutex g_logMutex; // NOLINT
 static bool g_isDetached = false; // NOLINT
 
+#if defined(QUESTER_USE_LIBUNWIND) && !defined(QUESTER_HAS_EXECINFO)
+static void writeStackAddress(int fd, const void* address)
+{
+    constexpr char digits[] = "0123456789abcdef";
+    std::uintptr_t value = reinterpret_cast<std::uintptr_t>(address);
+    std::array<char, sizeof(value) * 2 + 4> line{};
+    line[0] = ' ';
+    line[1] = '0';
+    line[2] = 'x';
+    for (std::size_t digit = 0; digit < sizeof(value) * 2; ++digit) {
+        const auto shift = static_cast<unsigned>((sizeof(value) * 2 - digit - 1) * 4);
+        line[digit + 3] = digits[(value >> shift) & 0xf];
+    }
+    line.back() = '\n';
+    if (write(fd, line.data(), line.size()) == -1) {}
+}
+#endif
+
 void crashHandler(int sig)
 {
     // KISS: A minimal crash handler using standard POSIX calls.
@@ -118,12 +146,26 @@ void crashHandler(int sig)
     if (g_logFile) {
         int fd = g_logFile->handle();
         if (fd != -1) {
-            std::string_view msg = "\nFATAL: Application crashed. Stack trace:\n";
+            std::string_view msg = "\nFATAL: Application crashed.\n";
+#if defined(QUESTER_USE_LIBUNWIND) || defined(QUESTER_HAS_EXECINFO)
+            msg = "\nFATAL: Application crashed. Stack trace:\n";
+#endif
             if (write(fd, msg.data(), msg.size()) == -1) {}
-            
+#if defined(QUESTER_USE_LIBUNWIND) || defined(QUESTER_HAS_EXECINFO)
             std::array<void*, BACKTRACE_SIZE> array = {};
+#if defined(QUESTER_USE_LIBUNWIND)
+            int size = unw_backtrace(array.data(), BACKTRACE_SIZE);
+#else
             int size = backtrace(array.data(), BACKTRACE_SIZE);
+#endif
+#if defined(QUESTER_HAS_EXECINFO)
             backtrace_symbols_fd(array.data(), size, fd);
+#elif defined(QUESTER_USE_LIBUNWIND)
+            for (int frame = 0; frame < size; ++frame) {
+                writeStackAddress(fd, array[frame]);
+            }
+#endif
+#endif
             fsync(fd);
         }
     }

@@ -1,0 +1,158 @@
+name: Release builds
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  macos:
+    runs-on: macos-14
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install build tools
+        run: brew install cmake ninja pkgconf taglib libmpdclient fftw libomp
+
+      - name: Set up KDE Craft
+        run: |
+          curl --fail --location \
+            https://raw.githubusercontent.com/KDE/craft/master/setup/CraftBootstrap.py \
+            --output "$RUNNER_TEMP/CraftBootstrap.py"
+          python3 "$RUNNER_TEMP/CraftBootstrap.py" --prefix "$HOME/CraftRoot"
+
+      - name: Install KDE dependencies
+        run: |
+          source "$HOME/CraftRoot/craft/craftenv.sh"
+          for package in kirigami kconfig kconfigwidgets kcoreaddons kdbusaddons \
+            kglobalaccel ki18n knotifications kstatusnotifieritem kwidgetsaddons \
+            kio qtmultimedia; do
+            craft "$package"
+          done
+
+      - name: Build and package
+        id: package
+        run: |
+          source "$HOME/CraftRoot/craft/craftenv.sh"
+          architecture="$(uname -m)"
+          version="${GITHUB_REF_NAME//\//-}"
+          echo "architecture=$architecture" >> "$GITHUB_OUTPUT"
+          cmake -S . -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_CXX_COMPILER=clang++ \
+            -DCMAKE_OSX_ARCHITECTURES="$architecture" \
+            -DOpenMP_ROOT="$(brew --prefix libomp)" \
+            -DCMAKE_PREFIX_PATH="$HOME/CraftRoot;$(brew --prefix)" \
+            -DCMAKE_INSTALL_PREFIX="$GITHUB_WORKSPACE/build/install"
+          cmake --build build --parallel 2
+          cmake --install build
+          "$HOME/CraftRoot/bin/macdeployqt" build/install/Quester.app -qmldir=qml
+          mkdir -p dist
+          ditto -c -k --sequesterRsrc --keepParent \
+            build/install/Quester.app \
+            "dist/quester-${version}-macos-${architecture}.zip"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: quester-macos-${{ steps.package.outputs.architecture }}
+          path: dist/*.zip
+          if-no-files-found: error
+          retention-days: 7
+
+  linux:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        libc: [glibc, musl]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Build with Clang (glibc)
+        if: matrix.libc == 'glibc'
+        run: |
+          version="${GITHUB_REF_NAME//\//-}"
+          docker run --rm \
+            -e VERSION="$version" \
+            -v "$GITHUB_WORKSPACE:/src" -w /src \
+            debian:trixie-slim sh -ec '
+              apt-get update -qq
+              DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+                clang libomp-dev libunwind-dev cmake ninja-build pkg-config extra-cmake-modules \
+                qt6-base-dev qt6-declarative-dev qt6-multimedia-dev qt6-tools-dev \
+                libkirigami-dev libkf6config-dev libkf6configwidgets-dev \
+                libkf6coreaddons-dev libkf6dbusaddons-dev libkf6globalaccel-dev \
+                libkf6i18n-dev libkf6notifications-dev \
+                libkf6statusnotifieritem-dev libkf6widgetsaddons-dev libkf6kio-dev \
+                libtag-dev libmpdclient-dev libfftw3-dev libpulse-dev \
+                libpipewire-0.3-dev libspa-0.2-dev
+              CC=clang CXX=clang++ cmake -S /src -B /src/build -G Ninja \
+                -DCMAKE_BUILD_TYPE=Release \
+                -DCMAKE_CXX_COMPILER=clang++ \
+                -DCMAKE_INSTALL_PREFIX=/src/stage
+              cmake --build /src/build --parallel 2
+              cmake --install /src/build
+              mkdir -p /src/dist
+              tar -C /src/stage -czf \
+                "/src/dist/quester-${VERSION}-linux-glibc-x86_64.tar.gz" .
+            '
+
+      - name: Build with Clang (musl)
+        if: matrix.libc == 'musl'
+        run: |
+          version="${GITHUB_REF_NAME//\//-}"
+          docker run --rm \
+            -e VERSION="$version" \
+            -v "$GITHUB_WORKSPACE:/src" -w /src \
+            alpine:edge sh -ec '
+              apk add --no-cache build-base clang cmake ninja pkgconf libunwind-dev \
+                openmp-dev extra-cmake-modules qt6-qtbase-dev qt6-qtdeclarative-dev \
+                qt6-qtmultimedia-dev kirigami-dev kconfig-dev kconfigwidgets-dev \
+                kcoreaddons-dev kdbusaddons-dev kglobalaccel-dev ki18n-dev \
+                knotifications-dev kstatusnotifieritem-dev kwidgetsaddons-dev \
+                kio-dev taglib-dev libmpdclient-dev fftw-dev pulseaudio-dev pipewire-dev
+              CC=clang CXX=clang++ cmake -S /src -B /src/build -G Ninja \
+                -DCMAKE_BUILD_TYPE=Release \
+                -DCMAKE_CXX_COMPILER=clang++ \
+                -DCMAKE_INSTALL_PREFIX=/src/stage
+              cmake --build /src/build --parallel 2
+              cmake --install /src/build
+              mkdir -p /src/dist
+              tar -C /src/stage -czf \
+                "/src/dist/quester-${VERSION}-linux-musl-x86_64.tar.gz" .
+            '
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: quester-linux-${{ matrix.libc }}
+          path: dist/*.tar.gz
+          if-no-files-found: error
+          retention-days: 7
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [macos, linux]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: dist/*
