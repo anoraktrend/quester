@@ -39,7 +39,7 @@ jobs:
           source "$HOME/CraftRoot/craft/craftenv.sh"
           for package in kirigami kconfig kconfigwidgets kcoreaddons kdbusaddons \
             kglobalaccel ki18n knotifications kstatusnotifieritem kwidgetsaddons \
-            kio qtmultimedia; do
+            kio libs/qt6/qtmultimedia; do
             craft "$package"
           done
 
