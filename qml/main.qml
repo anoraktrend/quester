@@ -44,13 +44,16 @@ Kirigami.ApplicationWindow {
     function openTrackView(name, artist, albumModel) {
         coverFlow.libraryFilter = ""   // clear the top filter on album click
         albumDetailView.selectedAlbum = albumModel
-        trackModel.setAlbumFilter(name, artist)
+        trackModel.setAlbumFilter(name, artist,
+                                  albumModel.musicBrainzAlbumId, albumModel.year)
         coverFlow.state = "albumDetailView"
     }
 
     // Append a whole album to the queue without playing or replacing it
-    function addAlbumToQueue(name, artist) {
-        var tracks = libraryDatabase.getTracksByAlbum(name, artist)
+    function addAlbumToQueue(name, artist, musicBrainzAlbumId, year) {
+        var releaseYear = year === undefined || year === null ? -1 : Number(year)
+        var tracks = libraryDatabase.getTracksByAlbum(name, artist, -1, 0,
+                                                       musicBrainzAlbumId || "", releaseYear)
         var items = []
         for (var i = 0; i < tracks.length; i++) {
             var t = tracks[i]
@@ -61,6 +64,8 @@ Kirigami.ApplicationWindow {
                 coverArtPath: t.coverArtPath,
                 duration: t.duration,
                 filePath: t.filePath,
+                trackNumber: t.trackNumber,
+                discNumber: t.discNumber,
                 trackId: t.id
             })
         }
@@ -68,8 +73,10 @@ Kirigami.ApplicationWindow {
     }
 
     // Play a whole album: enqueue its tracks and start the first one
-    function playAlbumFromLibrary(name, artist, coverArtPath) {
-        var tracks = libraryDatabase.getTracksByAlbum(name, artist)
+    function playAlbumFromLibrary(name, artist, coverArtPath, musicBrainzAlbumId, year) {
+        var releaseYear = year === undefined || year === null ? -1 : Number(year)
+        var tracks = libraryDatabase.getTracksByAlbum(name, artist, -1, 0,
+                                                       musicBrainzAlbumId || "", releaseYear)
         var items = []
         for (var i = 0; i < tracks.length; i++) {
             var t = tracks[i]
@@ -80,6 +87,8 @@ Kirigami.ApplicationWindow {
                 coverArtPath: t.coverArtPath,
                 duration: t.duration,
                 filePath: t.filePath,
+                trackNumber: t.trackNumber,
+                discNumber: t.discNumber,
                 trackId: t.id
             })
         }
@@ -135,6 +144,15 @@ Kirigami.ApplicationWindow {
         if (hours > 0) return hours + "h " + (mins % 60) + "m"
         if (mins > 0) return mins + "m " + (secs % 60) + "s"
         return secs + "s"
+    }
+
+    function formatTrackPosition(trackNumber, discNumber) {
+        var track = Number(trackNumber)
+        if (!isFinite(track) || track <= 0)
+            return ""
+        var trackLabel = track < 10 ? "0" + track : String(track)
+        var disc = Number(discNumber)
+        return isFinite(disc) && disc > 0 ? String(disc) + "-" + trackLabel : trackLabel
     }
 
     function toggleQueueVisualizer() {
@@ -700,7 +718,8 @@ Kirigami.ApplicationWindow {
                         }
 
                         ColumnLayout {
-                            anchors.left: footerAlbumArt.visible ? footerAlbumArt.right + 12 : parent.left
+                            anchors.left: footerAlbumArt.visible ? footerAlbumArt.right : parent.left
+                            anchors.leftMargin: footerAlbumArt.visible ? 12 : 0
                             anchors.right: parent.right
                             anchors.verticalCenter: parent.verticalCenter
                             spacing: 2
@@ -1185,6 +1204,8 @@ Kirigami.ApplicationWindow {
                 model: artistModel
 
                 delegate: Item {
+                    required property string name
+                    required property var coverArtPath
                     width: artistGridView.cellWidth
                     height: artistGridView.cellHeight
 
@@ -1201,19 +1222,19 @@ Kirigami.ApplicationWindow {
                             anchors.horizontalCenter: parent.horizontalCenter
                             color: themeViewBackgroundColor
                             radius: 5
-                            border.width: model.coverArtPath ? 2 : 0
+                            border.width: coverArtPath ? 2 : 0
                             border.color: themeHighlightColor
                             Image {
                                 anchors.fill: parent
                                 anchors.margins: 2
-                                source: model.coverArtPath
+                                source: coverArtPath || ""
                                 fillMode: Image.PreserveAspectCrop
                             }
                         }
                         Text {
                             y: artistImageContainer.y + artistImageContainer.height + 5
                             width: parent.width
-                            text: model.name
+                            text: name
                             font.bold: true
                             wrapMode: Text.WrapAtWordBoundaryOrAnywhere
                             maximumLineCount: 3
@@ -1224,7 +1245,23 @@ Kirigami.ApplicationWindow {
                     }
                     MouseArea {
                         anchors.fill: parent
-                        onClicked: openArtistView(model.name)
+                        acceptedButtons: Qt.LeftButton | Qt.RightButton
+                        onClicked: function(mouse) {
+                            if (mouse.button === Qt.RightButton) {
+                                artistContextMenu.popup(mouse.x, mouse.y)
+                                return
+                            }
+                            window.openArtistView(name)
+                        }
+
+                        Menu {
+                            id: artistContextMenu
+
+                            MenuItem {
+                                text: qsTr("View Albums")
+                                onTriggered: window.openArtistView(name)
+                            }
+                        }
                     }
                 }
                 ScrollBar.vertical: ScrollBar { }
@@ -1308,7 +1345,36 @@ Kirigami.ApplicationWindow {
                     }
                     MouseArea {
                         anchors.fill: parent
-                        onClicked: openTrackView(model.name, model.artist, model)
+                        acceptedButtons: Qt.LeftButton | Qt.RightButton
+                        onClicked: function(mouse) {
+                            if (mouse.button === Qt.RightButton) {
+                                albumContextMenu.popup(mouse.x, mouse.y)
+                                return
+                            }
+                            openTrackView(model.name, model.artist, model)
+                        }
+
+                        Menu {
+                            id: albumContextMenu
+
+                            MenuItem {
+                                text: qsTr("Play Album")
+                                onTriggered: playAlbumFromLibrary(model.name, model.artist,
+                                                                  model.coverArtPath,
+                                                                  model.musicBrainzAlbumId,
+                                                                  model.year)
+                            }
+                            MenuItem {
+                                text: qsTr("Add Album to Queue")
+                                onTriggered: addAlbumToQueue(model.name, model.artist,
+                                                             model.musicBrainzAlbumId,
+                                                             model.year)
+                            }
+                            MenuItem {
+                                text: qsTr("View Tracks")
+                                onTriggered: openTrackView(model.name, model.artist, model)
+                            }
+                        }
                     }
                 }
                 ScrollBar.vertical: ScrollBar { }
@@ -1419,6 +1485,8 @@ Kirigami.ApplicationWindow {
                             queueIndex: t.queueIndex,
                             title: t.title || "",
                             artist: t.artist || "",
+                            trackNumber: t.trackNumber || 0,
+                            discNumber: t.discNumber || 0,
                             duration: (t.duration !== undefined && t.duration !== null) ? t.duration : 0,
                             isCurrent: t.queueIndex === QueueManager.currentIndex,
                             isNext: t.queueIndex === QueueManager.nextQueueIndex &&
@@ -1642,12 +1710,21 @@ Kirigami.ApplicationWindow {
 
                             delegate: Rectangle {
                                 required property int index
+                                required property int queueIndex
+                                required property bool isCurrent
+                                required property bool isNext
+                                required property bool isSelected
+                                required property string title
+                                required property string artist
+                                required property var trackNumber
+                                required property var discNumber
+                                required property var duration
                                 width: ListView.view.width
                                 height: Math.max(42, queueTrackText.implicitHeight + 12)
                                 radius: 4
-                                color: model.isCurrent
+                                color: isCurrent
                                        ? Qt.rgba(themeHighlightColor.r, themeHighlightColor.g, themeHighlightColor.b, 0.35)
-                                       : (model.isSelected
+                                       : (isSelected
                                           ? Qt.rgba(themeHighlightColor.r, themeHighlightColor.g, themeHighlightColor.b, 0.18)
                                           : Qt.rgba(themeTextColor.r, themeTextColor.g, themeTextColor.b, 0.05))
 
@@ -1658,9 +1735,16 @@ Kirigami.ApplicationWindow {
                                     spacing: 8
 
                                     Text {
-                                        text: model.isCurrent ? "\u25B6" : (model.isNext ? qsTr("NEXT") : "")
+                                        text: isCurrent ? "\u25B6" : (isNext ? qsTr("NEXT") : "")
                                         color: themeHighlightColor
                                         font.pixelSize: 11
+                                    }
+                                    Text {
+                                        text: formatTrackPosition(trackNumber, discNumber)
+                                        color: themeTextColor
+                                        font.pixelSize: 11
+                                        horizontalAlignment: Text.AlignRight
+                                        Layout.preferredWidth: 42
                                     }
                                     ColumnLayout {
                                         id: queueTrackText
@@ -1668,9 +1752,9 @@ Kirigami.ApplicationWindow {
                                         spacing: 1
                                         Text {
                                             id: queueTrackTitle
-                                            text: model.title
-                                            font.bold: model.isCurrent
-                                            color: model.isCurrent ? themeHighlightColor : themeTextColor
+                                            text: title
+                                            font.bold: isCurrent
+                                            color: isCurrent ? themeHighlightColor : themeTextColor
                                             Layout.fillWidth: true
                                             wrapMode: Text.WrapAtWordBoundaryOrAnywhere
                                             maximumLineCount: 2
@@ -1678,7 +1762,7 @@ Kirigami.ApplicationWindow {
                                             font.pixelSize: 13
                                         }
                                         Text {
-                                            text: model.artist
+                                            text: artist
                                             color: themeTextColor
                                             font.pixelSize: 11
                                             Layout.fillWidth: true
@@ -1688,7 +1772,7 @@ Kirigami.ApplicationWindow {
                                         }
                                     }
                                     Text {
-                                        text: formatDuration(model.duration)
+                                        text: formatDuration(duration)
                                         color: themeTextColor
                                         font.pixelSize: 11
                                     }
@@ -1696,11 +1780,34 @@ Kirigami.ApplicationWindow {
 
                                 MouseArea {
                                     anchors.fill: parent
-                                    onClicked: {
+                                    acceptedButtons: Qt.LeftButton | Qt.RightButton
+                                    onClicked: function(mouse) {
+                                        if (mouse.button === Qt.RightButton) {
+                                            queueTrackContextMenu.popup(mouse.x, mouse.y)
+                                            return
+                                        }
                                         queueListView.selectedTrackIndex = index
                                         queueListView.setFlowIndex(index)
                                         queueListView.trackSelectionPending = false
                                         QueueManager.playQueueOrderIndex(index)
+                                    }
+
+                                    Menu {
+                                        id: queueTrackContextMenu
+
+                                        MenuItem {
+                                            text: qsTr("Play Now")
+                                            onTriggered: QueueManager.playQueueOrderIndex(index)
+                                        }
+                                        MenuItem {
+                                            text: qsTr("Play Next")
+                                            enabled: !isCurrent
+                                            onTriggered: QueueManager.setNextTrack(queueIndex)
+                                        }
+                                        MenuItem {
+                                            text: qsTr("Remove from Queue")
+                                            onTriggered: QueueManager.removeFromQueue(queueIndex)
+                                        }
                                     }
                                 }
                             }
@@ -1904,6 +2011,7 @@ Kirigami.ApplicationWindow {
                             Layout.fillHeight: true
                             model: playlistTracksDialog.playlistTracks
                             delegate: Rectangle {
+                                required property var modelData
                                 width: ListView.view.width
                                 height: Math.max(40, playlistTrackText.implicitHeight + 20)
                                 RowLayout {
@@ -1913,7 +2021,7 @@ Kirigami.ApplicationWindow {
                                         id: playlistTrackText
                                         Layout.fillWidth: true
                                         Text {
-                                            text: model.title
+                                            text: modelData.title || ""
                                             color: themeTextColor
                                             Layout.fillWidth: true
                                             wrapMode: Text.WrapAtWordBoundaryOrAnywhere
@@ -1921,7 +2029,7 @@ Kirigami.ApplicationWindow {
                                             elide: Text.ElideRight
                                         }
                                         Text {
-                                            text: model.artist
+                                            text: modelData.artist || ""
                                             color: themeTextColor
                                             font.pixelSize: 12
                                             Layout.fillWidth: true
@@ -2020,7 +2128,9 @@ Kirigami.ApplicationWindow {
                             if (albumDetailView.selectedAlbum)
                                 playAlbumFromLibrary(albumDetailView.selectedAlbum.name,
                                                      albumDetailView.selectedAlbum.artist,
-                                                     albumDetailView.selectedAlbum.coverArtPath)
+                                                     albumDetailView.selectedAlbum.coverArtPath,
+                                                     albumDetailView.selectedAlbum.musicBrainzAlbumId,
+                                                     albumDetailView.selectedAlbum.year)
                         }
                     }
                 }
@@ -2045,6 +2155,14 @@ Kirigami.ApplicationWindow {
                             anchors.fill: parent
                             anchors.margins: 10
                             spacing: 10
+
+                            Text {
+                                text: formatTrackPosition(model.trackNumber, model.discNumber)
+                                color: themeTextColor
+                                font.pixelSize: 12
+                                horizontalAlignment: Text.AlignRight
+                                Layout.preferredWidth: 42
+                            }
 
                             Rectangle {
                                 Layout.preferredWidth: 48
@@ -2160,7 +2278,10 @@ Kirigami.ApplicationWindow {
                         console.log("albumDetailView activated, selectedAlbum:", albumDetailView.selectedAlbum);
                         if (albumDetailView.selectedAlbum) {
                             console.log("Calling setAlbumFilter with:", albumDetailView.selectedAlbum.name, albumDetailView.selectedAlbum.artist);
-                            trackModel.setAlbumFilter(albumDetailView.selectedAlbum.name, albumDetailView.selectedAlbum.artist)
+                            trackModel.setAlbumFilter(albumDetailView.selectedAlbum.name,
+                                                      albumDetailView.selectedAlbum.artist,
+                                                      albumDetailView.selectedAlbum.musicBrainzAlbumId,
+                                                      albumDetailView.selectedAlbum.year)
                         }
                     }
                 }

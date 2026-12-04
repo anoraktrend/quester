@@ -41,7 +41,7 @@ void QTrackModel::setQuery(const QString &query)
     if (!query.isEmpty()) {
         fullQuery += " WHERE " + query;
     }
-    fullQuery += " ORDER BY artist, album, track_number";
+    fullQuery += " ORDER BY artist, album, disc_number, track_number, title COLLATE NOCASE";
     qDebug() << "QTrackModel::setQuery - fullQuery:" << fullQuery;
     
     if (!m_database) {
@@ -85,7 +85,10 @@ void QTrackModel::setArtistFilter(const QString &artist)
     }
 }
 
-void QTrackModel::setAlbumFilter(const QString &album, const QString &artist)
+void QTrackModel::setAlbumFilter(const QString &album,
+                                 const QString &artist,
+                                 const QString &musicBrainzAlbumId,
+                                 int year)
 {
     if (album.isEmpty()) {
         setQuery("");
@@ -100,6 +103,13 @@ void QTrackModel::setAlbumFilter(const QString &album, const QString &artist)
         escapedArtist.replace("'", "''");
         filter += QString(" AND artist = '%1'").arg(escapedArtist);
     }
+    if (!musicBrainzAlbumId.isEmpty()) {
+        QString escapedAlbumId = musicBrainzAlbumId;
+        escapedAlbumId.replace("'", "''");
+        filter += QString(" AND musicbrainz_albumid = '%1'").arg(escapedAlbumId);
+    }
+    if (year >= 0)
+        filter += QString(" AND year = %1").arg(year);
     qDebug() << "QTrackModel::setAlbumFilter - album:" << album << "artist:" << artist << "filter:" << filter;
     setQuery(filter);
 }

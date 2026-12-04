@@ -318,9 +318,23 @@ void LibraryDatabase::createViews()
 
 void LibraryDatabase::runMigrations()
 {
-    // Set user_version to current schema version
     QSqlQuery query(m_db);
-    query.exec(QString("PRAGMA user_version = %1;").arg(CURRENT_SCHEMA_VERSION));
+    if (!query.exec("PRAGMA user_version") || !query.next()) {
+        qWarning() << "Failed to read library schema version:" << query.lastError().text();
+        return;
+    }
+
+    const int oldVersion = query.value(0).toInt();
+    if (oldVersion < 2 && !query.exec("UPDATE tracks SET disc_number = -1")) {
+        qWarning() << "Failed to mark tracks for disc-number metadata refresh:"
+                   << query.lastError().text();
+        return;
+    }
+
+    if (!query.exec(QString("PRAGMA user_version = %1;").arg(CURRENT_SCHEMA_VERSION))) {
+        qWarning() << "Failed to update library schema version:" << query.lastError().text();
+        return;
+    }
     m_schemaVersion = CURRENT_SCHEMA_VERSION;
 }
 
@@ -910,7 +924,12 @@ QVariantList LibraryDatabase::getTracksByArtist(const QString &artist, int limit
     return results;
 }
 
-QVariantList LibraryDatabase::getTracksByAlbum(const QString &album, const QString &artist, int limit, int offset) const
+QVariantList LibraryDatabase::getTracksByAlbum(const QString &album,
+                                               const QString &artist,
+                                               int limit,
+                                               int offset,
+                                               const QString &musicBrainzAlbumId,
+                                               int year) const
 {
     QMutexLocker locker(&m_mutex);
 
@@ -919,10 +938,15 @@ QVariantList LibraryDatabase::getTracksByAlbum(const QString &album, const QStri
 
     QString sql;
     if (artist.isEmpty()) {
-        sql = "SELECT * FROM tracks WHERE album = ? ORDER BY disc_number, track_number";
+        sql = "SELECT * FROM tracks WHERE album = ?";
     } else {
-        sql = "SELECT * FROM tracks WHERE album = ? AND artist = ? ORDER BY disc_number, track_number";
+        sql = "SELECT * FROM tracks WHERE album = ? AND artist = ?";
     }
+    if (!musicBrainzAlbumId.isEmpty())
+        sql += " AND musicbrainz_albumid = ?";
+    if (year >= 0)
+        sql += " AND year = ?";
+    sql += " ORDER BY disc_number, track_number, title COLLATE NOCASE";
 
     if (limit > 0) {
         sql += " LIMIT ?";
@@ -936,6 +960,10 @@ QVariantList LibraryDatabase::getTracksByAlbum(const QString &album, const QStri
     if (!artist.isEmpty()) {
         query.addBindValue(artist);
     }
+    if (!musicBrainzAlbumId.isEmpty())
+        query.addBindValue(musicBrainzAlbumId);
+    if (year >= 0)
+        query.addBindValue(year);
     if (limit > 0) {
         query.addBindValue(limit);
         if (offset > 0) {

@@ -53,15 +53,17 @@ StatisticsManager::StatisticsManager(QObject *parent) : QObject(parent), m_nam(n
 {
     initDb();
     QTimer::singleShot(5000, this, &StatisticsManager::checkAutomaticWrapped);
-    
-    // Validate existing credentials at startup if both token and username exist
-    QTimer::singleShot(1000, this, &StatisticsManager::validateListenBrainzCredentials);
+
+    QSettings settings("Quester", "Quester");
+    m_lbToken = settings.value("listenBrainz/token").toString();
+    m_lbUsername = settings.value("listenBrainz/username").toString();
+    if (!m_lbToken.isEmpty())
+        QTimer::singleShot(1000, this, &StatisticsManager::validateListenBrainzCredentials);
     QTimer::singleShot(1000, this, &StatisticsManager::validateLastfmCredentials);
 
     // Set built-in Last.fm credentials
     m_lastfmApiKey = LASTFM_API_KEY;
     m_lastfmSecret = LASTFM_SECRET;
-    QSettings settings("Quester", "Quester");
     QString sessionKey = settings.value("lastfmSessionKey").toString();
     if (!sessionKey.isEmpty()) {
         m_lastfmSessionKey = sessionKey;
@@ -991,8 +993,23 @@ void StatisticsManager::fetchArtistImage(const QString &artistName, const QJSVal
 
 void StatisticsManager::setListenBrainzCredentials(const QString &token, const QString &username)
 {
-    m_lbToken = token;
-    m_lbUsername = username;
+    const QString normalizedToken = token.trimmed();
+    const QString normalizedUsername = username.trimmed();
+    const bool tokenChanged = m_lbToken != normalizedToken;
+    const bool usernameChanged = m_lbUsername != normalizedUsername;
+    m_lbToken = normalizedToken;
+    m_lbUsername = normalizedUsername;
+    if (tokenChanged)
+        emit listenBrainzTokenChanged();
+    if (usernameChanged)
+        emit listenBrainzUsernameChanged();
+
+    setCredentialsValid(false);
+    if (m_lbToken.isEmpty()) {
+        QSettings settings("Quester", "Quester");
+        settings.remove("listenBrainz/token");
+        settings.remove("listenBrainz/username");
+    }
 }
 
 void StatisticsManager::submitPlayingNow(const QString &artist, const QString &title, const QString &album, qint64 durationMs)
@@ -1027,8 +1044,8 @@ void StatisticsManager::submitPlayingNow(const QString &artist, const QString &t
 void StatisticsManager::validateListenBrainzCredentials()
 {
     if (m_lbToken.isEmpty()) {
-        qWarning() << "[ListenBrainz] Cannot validate: token is empty";
         setCredentialsValid(false);
+        emit listenBrainzCredentialsError(tr("Enter a ListenBrainz user token first."));
         return;
     }
     
@@ -1050,18 +1067,29 @@ void StatisticsManager::validateListenBrainzCredentials()
                 QJsonObject obj = doc.object();
                 bool valid = obj["valid"].toBool();
                 if (valid) {
+                    const QString username = obj["user_name"].toString();
+                    if (!username.isEmpty() && m_lbUsername != username) {
+                        m_lbUsername = username;
+                        emit listenBrainzUsernameChanged();
+                    }
+                    QSettings settings("Quester", "Quester");
+                    settings.setValue("listenBrainz/token", m_lbToken);
+                    settings.setValue("listenBrainz/username", m_lbUsername);
                     setCredentialsValid(true);
                     qDebug() << "[ListenBrainz] Token is valid";
                 } else {
                     setCredentialsValid(false);
                     qWarning() << "[ListenBrainz] Token validation failed";
+                    emit listenBrainzCredentialsError(tr("ListenBrainz rejected this token. Check it and try again."));
                 }
             } else {
                 setCredentialsValid(false);
+                emit listenBrainzCredentialsError(tr("Could not read the ListenBrainz token validation response."));
             }
         } else {
             qWarning().noquote() << "[ListenBrainz] Token validation error:" << reply->errorString();
             setCredentialsValid(false);
+            emit listenBrainzCredentialsError(tr("ListenBrainz token validation failed: %1").arg(reply->errorString()));
         }
     });
 }
@@ -1309,17 +1337,13 @@ void StatisticsManager::sendLastfmRequest(const QString &method, const QMap<QStr
         postData += it.key() + "=" + QUrl::toPercentEncoding(it.value());
     }
     
-    qDebug().noquote() << "[Last.fm] API Call:" << method << "|" << postData;
+    qDebug() << "[Last.fm] API Call:" << method;
     
     QNetworkReply *reply = m_nam->post(request, postData.toUtf8());
-    connect(reply, &QNetworkReply::finished, this, [this, reply, method]() -> void {
+    connect(reply, &QNetworkReply::finished, this, [this, reply]() -> void {
         reply->deleteLater();
-        QByteArray response = reply->readAll();
-        if (reply->error() == QNetworkReply::NoError) {
-            qDebug().noquote() << "[Last.fm] API Response:" << QString::fromUtf8(response);
-        } else {
-            qWarning().noquote() << "[Last.fm] API Error:" << reply->errorString() << "|" << QString::fromUtf8(response);
-        }
+        if (reply->error() != QNetworkReply::NoError)
+            qWarning() << "[Last.fm] API Error:" << reply->errorString();
     });
 }
 
@@ -1360,20 +1384,27 @@ void StatisticsManager::validateLastfmCredentials()
 
 auto StatisticsManager::getLastfmAuthUrl(const QString &token) -> QString
 {
-    return QString("https://www.last.fm/api/auth/?api_key=%1&token=%2")
-        .arg(m_lastfmApiKey).arg(token);
+    QUrl url(QStringLiteral("https://www.last.fm/api/auth/"));
+    QUrlQuery query;
+    query.addQueryItem(QStringLiteral("api_key"), m_lastfmApiKey);
+    query.addQueryItem(QStringLiteral("token"), token);
+    url.setQuery(query);
+    return url.toString(QUrl::FullyEncoded);
 }
 
 void StatisticsManager::getLastfmToken()
 {
-    if (m_lastfmApiKey.isEmpty()) return;
+    if (m_lastfmApiKey.isEmpty()) {
+        emit lastfmAuthError(tr("Last.fm API key is missing."));
+        return;
+    }
 
     QUrl url("https://ws.audioscrobbler.com/2.0/");
     QNetworkRequest request(url);
     request.setHeader(QNetworkRequest::ContentTypeHeader, "application/x-www-form-urlencoded");
     
     QMap<QString, QString> postParams;
-    postParams["method"] = "auth.gettoken";
+    postParams["method"] = "auth.getToken";
     postParams["api_key"] = m_lastfmApiKey;
     
     QString signature;
@@ -1390,17 +1421,14 @@ void StatisticsManager::getLastfmToken()
         postData += it.key() + "=" + QUrl::toPercentEncoding(it.value());
     }
     
-    qDebug().noquote() << "[Last.fm] API Call: auth.gettoken |" << postData;
+    qDebug() << "[Last.fm] API Call: auth.getToken";
     
     QNetworkReply *reply = m_nam->post(request, postData.toUtf8());
     connect(reply, &QNetworkReply::finished, this, [this, reply]() -> void {
         reply->deleteLater();
         QByteArray response = reply->readAll();
-        if (reply->error() == QNetworkReply::NoError) {
-            qDebug().noquote() << "[Last.fm] API Response: auth.gettoken |" << QString::fromUtf8(response);
-        } else {
-            qWarning().noquote() << "[Last.fm] API Error: auth.gettoken |" << reply->errorString() << "|" << QString::fromUtf8(response);
-        }
+        if (reply->error() != QNetworkReply::NoError)
+            qWarning() << "[Last.fm] API Error: auth.getToken |" << reply->errorString();
         
         if (reply->error() == QNetworkReply::NoError) {
             QXmlStreamReader reader(response);
@@ -1421,38 +1449,34 @@ void StatisticsManager::getLastfmToken()
             }
             if (reader.hasError()) {
                 qWarning() << "[Last.fm] Failed to parse XML token response:" << reader.errorString();
+                emit lastfmAuthError(tr("Could not read the Last.fm authentication response."));
             } else if (statusOk && !token.isEmpty()) {
-                qDebug() << "[Last.fm] Got token:" << token;
                 QString authUrl = getLastfmAuthUrl(token);
-                qDebug() << "[Last.fm] Opening auth URL:" << authUrl;
                 emit lastfmAuthTokenReceived(token, authUrl);
-                
-                // Automatically complete authentication after token is received
-                // This eliminates the need for the "Complete Last.fm Auth" button
-                QTimer::singleShot(10000, this, [this, token]() {
-                    qDebug() << "[Last.fm] Automatically completing authentication with token:" << token;
-                    getLastfmSessionKey(token);
-                });
-
             } else {
                 qWarning() << "[Last.fm] Bad response status or no token";
+                emit lastfmAuthError(tr("Last.fm did not return an authentication token."));
             }
         } else {
             qWarning() << "[Last.fm] Token request error:" << reply->errorString();
+            emit lastfmAuthError(tr("Last.fm token request failed: %1").arg(reply->errorString()));
         }
     });
 }
 
 void StatisticsManager::getLastfmSessionKey(const QString &token)
 {
-    if (m_lastfmApiKey.isEmpty() || m_lastfmSecret.isEmpty() || token.isEmpty()) return;
+    if (m_lastfmApiKey.isEmpty() || m_lastfmSecret.isEmpty() || token.isEmpty()) {
+        emit lastfmAuthError(tr("Last.fm authentication data is incomplete."));
+        return;
+    }
 
     QUrl url("https://ws.audioscrobbler.com/2.0/");
     QNetworkRequest request(url);
     request.setHeader(QNetworkRequest::ContentTypeHeader, "application/x-www-form-urlencoded");
     
     QMap<QString, QString> postParams;
-    postParams["method"] = "auth.getsession";
+    postParams["method"] = "auth.getSession";
     postParams["api_key"] = m_lastfmApiKey;
     postParams["token"] = token;
     
@@ -1470,17 +1494,14 @@ void StatisticsManager::getLastfmSessionKey(const QString &token)
         postData += it.key() + "=" + QUrl::toPercentEncoding(it.value());
     }
     
-    qDebug().noquote() << "[Last.fm] API Call: auth.getsession |" << postData;
+    qDebug() << "[Last.fm] API Call: auth.getSession";
     
     QNetworkReply *reply = m_nam->post(request, postData.toUtf8());
     connect(reply, &QNetworkReply::finished, this, [this, reply]() -> void {
         reply->deleteLater();
         QByteArray response = reply->readAll();
-        if (reply->error() == QNetworkReply::NoError) {
-            qDebug().noquote() << "[Last.fm] API Response: auth.getsession |" << QString::fromUtf8(response);
-        } else {
-            qWarning().noquote() << "[Last.fm] API Error: auth.getsession |" << reply->errorString() << "|" << QString::fromUtf8(response);
-        }
+        if (reply->error() != QNetworkReply::NoError)
+            qWarning() << "[Last.fm] API Error: auth.getSession |" << reply->errorString();
 
         if (reply->error() == QNetworkReply::NoError) {
             QXmlStreamReader reader(response);
@@ -1503,16 +1524,19 @@ void StatisticsManager::getLastfmSessionKey(const QString &token)
             }
             if (reader.hasError()) {
                 qWarning() << "[Last.fm] Failed to parse XML session response:" << reader.errorString();
+                emit lastfmAuthError(tr("Could not read the Last.fm session response."));
             } else if (statusOk && !sessionKey.isEmpty()) {
-                setLastfmCredentialsInternal(m_lastfmApiKey, m_lastfmSecret, sessionKey);
                 m_lastfmUsername = username;
                 emit lastfmUsernameChanged();
-                qDebug() << "[Last.fm] Authenticated as:" << username << "with session key:" << sessionKey;
+                setLastfmCredentialsInternal(m_lastfmApiKey, m_lastfmSecret, sessionKey);
+                qDebug() << "[Last.fm] Authenticated as:" << username;
             } else {
                 qWarning() << "[Last.fm] Bad response status or no session key";
+                emit lastfmAuthError(tr("Last.fm has not approved the authorization yet. Approve access in your browser, then try again."));
             }
         } else {
             qWarning() << "[Last.fm] Session key request error:" << reply->errorString();
+            emit lastfmAuthError(tr("Last.fm session request failed: %1").arg(reply->errorString()));
         }
     });
 }
@@ -1802,6 +1826,6 @@ void StatisticsManager::startLastfmAuth() {
 }
 
 void StatisticsManager::completeLastfmAuth(const QString &token) {
-    qDebug() << "[Last.fm] Completing Last.fm authentication with token:" << token;
+    qDebug() << "[Last.fm] Completing authentication";
     getLastfmSessionKey(token);
 }

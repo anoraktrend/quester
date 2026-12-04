@@ -23,7 +23,7 @@ public:
     StatisticsManager(StatisticsManager&&) = delete;
     StatisticsManager& operator=(StatisticsManager&&) = delete;
 
-    void setListenBrainzCredentials(const QString &token, const QString &username);
+    Q_INVOKABLE void setListenBrainzCredentials(const QString &token, const QString &username);
     void logPlay(const QString &artist, const QString &title, const QString &album, const QString &uri, qint64 durationMs);
     void submitPlayingNow(const QString &artist, const QString &title, const QString &album, qint64 durationMs);
     Q_INVOKABLE void validateListenBrainzCredentials();
@@ -88,9 +88,11 @@ signals:
     void lastfmScrobbleError(const QString &message);
     void lastfmScrobbleSuccess(int count);
     void lastfmAuthTokenReceived(const QString &token, const QString &authUrl);
+    void lastfmAuthError(const QString &message);
     void externalActivityDataChanged();
     void listenBrainzUsernameChanged();
     void listenBrainzTokenChanged();
+    void listenBrainzCredentialsError(const QString &message);
 
 public Q_SLOTS:
     void setListenBrainzUsername(const QString &username) { m_lbUsername = username; emit listenBrainzUsernameChanged(); }

@@ -9,6 +9,7 @@
 #include <taglib/fileref.h>
 #include <taglib/tag.h>
 #include <taglib/audioproperties.h>
+#include <taglib/tpropertymap.h>
 #include <taglib/vorbisfile.h>
 
 TrackMetadata::TrackMetadata(QObject *parent)
@@ -53,6 +54,14 @@ std::optional<TrackMetadata::Metadata> TrackMetadata::extractWithTagLib(const QS
     meta.trackNumber = tag->track();
     meta.genre = QString::fromUtf8(tag->genre().toCString(true));
 
+    const TagLib::StringList discNumbers = fileRef.properties().value("DISCNUMBER");
+    if (!discNumbers.isEmpty()) {
+        const QString value = QString::fromUtf8(discNumbers.front().toCString(true));
+        const QRegularExpressionMatch match = QRegularExpression(R"(^\s*(\d+))").match(value);
+        if (match.hasMatch())
+            meta.discNumber = match.captured(1).toInt();
+    }
+
     if (props) {
         meta.duration = props->lengthInMilliseconds();
         meta.bpm = 0;
@@ -60,11 +69,6 @@ std::optional<TrackMetadata::Metadata> TrackMetadata::extractWithTagLib(const QS
 
     // Try to get album artist from common locations
     meta.albumArtist = meta.artist;
-
-    // Note: TagLib::FileRef provides basic tags for all supported formats.
-    // For format-specific features (ID3v2 frames, Vorbis comments, etc.),
-    // we would need format-specific file classes, but the basic tags
-    // from FileRef should be sufficient for most use cases.
 
     return meta;
 }

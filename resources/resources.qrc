@@ -3,4 +3,12 @@
         <file>Quester.svg</file>
         <file>Quester512.png</file>
     </qresource>
+    <qresource prefix="/icons">
+        <file alias="window.svg">icons/window.svg</file>
+        <file alias="play.svg">icons/play.svg</file>
+        <file alias="pause.svg">icons/pause.svg</file>
+        <file alias="next.svg">icons/next.svg</file>
+        <file alias="previous.svg">icons/previous.svg</file>
+        <file alias="quit.svg">icons/quit.svg</file>
+    </qresource>
 </RCC>

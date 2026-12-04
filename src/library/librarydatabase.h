@@ -36,7 +36,7 @@ public:
     void close();
 
     // Schema version
-    static constexpr int CURRENT_SCHEMA_VERSION = 1;
+    static constexpr int CURRENT_SCHEMA_VERSION = 2;
     int schemaVersion() const;
 
     // Track operations
@@ -148,12 +148,17 @@ public:
         QString coverArtPath;
     };
 
-    QVariantList getAllAlbums() const;
+    Q_INVOKABLE QVariantList getAllAlbums() const;
     QVariantList getAlbumsByArtist(const QString &artist) const;
     std::optional<Album> getAlbum(const QString &name, const QString &artist, const QString &albumArtist = QString()) const;
 
     // QML: tracks of an album for "play album" (queue the full track list)
-    Q_INVOKABLE QVariantList getTracksByAlbum(const QString &album, const QString &artist = QString(), int limit = -1, int offset = 0) const;
+    Q_INVOKABLE QVariantList getTracksByAlbum(const QString &album,
+                                              const QString &artist = QString(),
+                                              int limit = -1,
+                                              int offset = 0,
+                                              const QString &musicBrainzAlbumId = QString(),
+                                              int year = -1) const;
 
     // Genre operations
     QVariantList getAllGenres() const;

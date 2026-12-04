@@ -379,6 +379,7 @@ void MediaLibraryScanner::processDirectory(const QString &directory, bool recurs
                     existingTrack = m_database->trackFromQuery(query);
                 }
             }
+            bool metadataRefreshNeeded = existingTrack && existingTrack->discNumber < 0;
             bool fileModified = existingTrack && (existingTrack->fileMtime != mtime || existingTrack->fileSize != size);
             bool thumbnailMissing = false;
             if (existingTrack && !existingTrack->coverArtPath.isEmpty()) {
@@ -389,7 +390,7 @@ void MediaLibraryScanner::processDirectory(const QString &directory, bool recurs
                 thumbnailMissing = !QFile::exists(thumbPath);
             }
 
-            if (fileModified || thumbnailMissing) {
+            if (fileModified || thumbnailMissing || metadataRefreshNeeded) {
                 // File changed or thumbnail missing, re-extract metadata
                 LibraryDatabase::Track track;
                 processFile(filePath, track);

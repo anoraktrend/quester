@@ -8,8 +8,11 @@ import net.helltop.quester
 import org.kde.kirigami as Kirigami
 
 Window {
+    id: settingsWindow
     property int defaultTab: 0
     property string lastfmAuthToken: ""
+    property string lastfmAuthStatus: ""
+    property string listenBrainzStatus: ""
     property var transitionSettings: null
 
     // Store initial values for cancel functionality
@@ -145,29 +148,67 @@ Window {
                     text: qsTr("ListenBrainz Settings")
                 }
 
-                TextField {
-                    id: listenbrainzUsernameField
+                Label {
+                    text: StatisticsManager.credentialsValid
+                          ? qsTr("Connected as %1").arg(StatisticsManager.listenBrainzUsername)
+                          : qsTr("Create a ListenBrainz account and copy your user token from its settings page.")
+                    wrapMode: Text.Wrap
+                    Layout.fillWidth: true
+                }
 
-                    placeholderText: qsTr("ListenBrainz Username")
-                    text: StatisticsManager.listenBrainzUsername
-                    onTextChanged: StatisticsManager.listenBrainzUsername = text
+                Button {
+                    text: qsTr("Open ListenBrainz settings")
+                    onClicked: Qt.openUrlExternally("https://listenbrainz.org/settings/")
                 }
 
                 TextField {
                     id: listenbrainzTokenField
 
-                    placeholderText: qsTr("ListenBrainz Token")
+                    placeholderText: qsTr("ListenBrainz user token")
                     text: StatisticsManager.listenBrainzToken
-                    onTextChanged: StatisticsManager.listenBrainzToken = text
                     echoMode: TextField.Password
                 }
 
                 Button {
                     text: qsTr("Connect ListenBrainz Account")
+                    visible: !StatisticsManager.credentialsValid
                     onClicked: {
-                        if (listenbrainzUsernameField.text && listenbrainzTokenField.text) {
-                            StatisticsManager.setListenBrainzCredentials(listenbrainzTokenField.text, listenbrainzUsernameField.text);
-                            StatisticsManager.validateListenBrainzCredentials();
+                        listenBrainzStatus = qsTr("Validating ListenBrainz token…")
+                        StatisticsManager.setListenBrainzCredentials(listenbrainzTokenField.text, "")
+                        StatisticsManager.validateListenBrainzCredentials()
+                    }
+                }
+
+                Button {
+                    text: qsTr("Disconnect ListenBrainz")
+                    visible: StatisticsManager.credentialsValid
+                    onClicked: {
+                        StatisticsManager.setListenBrainzCredentials("", "")
+                        listenbrainzTokenField.text = ""
+                        listenBrainzStatus = ""
+                    }
+                }
+
+                Label {
+                    text: listenBrainzStatus
+                    visible: listenBrainzStatus.length > 0
+                    wrapMode: Text.Wrap
+                    Layout.fillWidth: true
+                }
+
+                Connections {
+                    target: StatisticsManager
+
+                    function onListenBrainzCredentialsError(message) {
+                        settingsWindow.listenBrainzStatus = message
+                    }
+
+                    function onCredentialsValidChanged(valid) {
+                        if (valid) {
+                            settingsWindow.listenBrainzStatus =
+                                    qsTr("Connected to ListenBrainz as %1.")
+                                    .arg(StatisticsManager.listenBrainzUsername)
+                            listenbrainzTokenField.text = StatisticsManager.listenBrainzToken
                         }
                     }
                 }
@@ -182,15 +223,63 @@ Window {
                 }
 
                 Button {
-                    text: qsTr("Authenticate Last.fm")
-                    onClicked: StatisticsManager.startLastfmAuth()
+                    text: lastfmAuthToken
+                          ? qsTr("Complete Last.fm Authentication")
+                          : qsTr("Authenticate Last.fm")
+                    onClicked: {
+                        if (lastfmAuthToken) {
+                            lastfmAuthStatus = qsTr("Completing Last.fm authentication…")
+                            StatisticsManager.completeLastfmAuth(lastfmAuthToken)
+                        } else {
+                            lastfmAuthStatus = qsTr("Requesting Last.fm authorization…")
+                            StatisticsManager.startLastfmAuth()
+                        }
+                    }
                     visible: !StatisticsManager.lastfmCredentialsValid
+                }
+
+                Label {
+                    text: lastfmAuthStatus
+                    visible: lastfmAuthStatus.length > 0
+                    wrapMode: Text.Wrap
+                    Layout.fillWidth: true
                 }
 
                 Button {
                     text: qsTr("Deauthenticate Last.fm")
-                    onClicked: StatisticsManager.setLastfmCredentials("", "", "")
+                    onClicked: {
+                        lastfmAuthToken = ""
+                        lastfmAuthStatus = ""
+                        StatisticsManager.setLastfmCredentials("", "", "")
+                    }
                     visible: StatisticsManager.lastfmCredentialsValid
+                }
+
+                Connections {
+                    target: StatisticsManager
+
+                    function onLastfmAuthTokenReceived(token, authUrl) {
+                        settingsWindow.lastfmAuthToken = token
+                        if (Qt.openUrlExternally(authUrl)) {
+                            settingsWindow.lastfmAuthStatus =
+                                    qsTr("Approve Quester in your browser, then return here and complete authentication.")
+                        } else {
+                            settingsWindow.lastfmAuthStatus =
+                                    qsTr("Open this URL to authorize Quester: %1").arg(authUrl)
+                        }
+                    }
+
+                    function onLastfmAuthError(message) {
+                        settingsWindow.lastfmAuthStatus = message
+                    }
+
+                    function onLastfmCredentialsValidChanged(valid) {
+                        if (valid && settingsWindow.lastfmAuthToken.length > 0) {
+                            settingsWindow.lastfmAuthToken = ""
+                            settingsWindow.lastfmAuthStatus =
+                                    qsTr("Authenticated as %1").arg(StatisticsManager.lastfmUsername)
+                        }
+                    }
                 }
 
             }

@@ -43,7 +43,10 @@ public:
     Q_INVOKABLE void setQuery(const QString &query = QString());
     Q_INVOKABLE void setFilter(const QString &filter);
     Q_INVOKABLE void setArtistFilter(const QString &artist);
-    Q_INVOKABLE void setAlbumFilter(const QString &album, const QString &artist = QString());
+    Q_INVOKABLE void setAlbumFilter(const QString &album,
+                                    const QString &artist = QString(),
+                                    const QString &musicBrainzAlbumId = QString(),
+                                    int year = -1);
     Q_INVOKABLE void setSearchQuery(const QString &query);
     Q_INVOKABLE void refresh();
 

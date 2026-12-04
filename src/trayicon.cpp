@@ -14,18 +14,30 @@ TrayIcon::TrayIcon(QQuickWindow *window, MediaPlayerManager *player, QObject *pa
     , m_player(player)
 {
     m_sni = new KStatusNotifierItem(this);
-    m_sni->setIconByName(QStringLiteral("quester"));
+    const QIcon appIcon(QStringLiteral(":/Quester.svg"));
+    m_sni->setIconByPixmap(appIcon);
     m_sni->setTitle(QStringLiteral("Quester"));
     m_sni->setStatus(KStatusNotifierItem::Active);
-    m_sni->setToolTip(QStringLiteral("quester"), QStringLiteral("Quester"), QStringLiteral("Music Player"));
+    m_sni->setToolTip(appIcon, QStringLiteral("Quester"), QStringLiteral("Music Player"));
 
     auto *menu = new QMenu();
-    auto *toggleAction = menu->addAction(QIcon::fromTheme(QStringLiteral("window-raise")), tr("Show/Hide"));
-    m_playPauseAction = menu->addAction(QIcon::fromTheme(QStringLiteral("media-playback-start")), tr("Play/Pause"));
-    auto *nextAction = menu->addAction(QIcon::fromTheme(QStringLiteral("media-skip-forward")), tr("Next"));
-    auto *prevAction = menu->addAction(QIcon::fromTheme(QStringLiteral("media-skip-backward")), tr("Previous"));
+    auto *toggleAction = menu->addAction(
+        QIcon::fromTheme(QStringLiteral("window-new"), QIcon(QStringLiteral(":/icons/window.svg"))),
+        tr("Show/Hide"));
+    m_playPauseAction = menu->addAction(
+        QIcon::fromTheme(QStringLiteral("media-playback-start"), QIcon(QStringLiteral(":/icons/play.svg"))),
+        tr("Play/Pause"));
+    auto *nextAction = menu->addAction(
+        QIcon::fromTheme(QStringLiteral("media-skip-forward"), QIcon(QStringLiteral(":/icons/next.svg"))),
+        tr("Next"));
+    auto *prevAction = menu->addAction(
+        QIcon::fromTheme(QStringLiteral("media-skip-backward"), QIcon(QStringLiteral(":/icons/previous.svg"))),
+        tr("Previous"));
     menu->addSeparator();
-    auto *quitAction = menu->addAction(QIcon::fromTheme(QStringLiteral("application-exit")), tr("Quit"));
+    auto *quitAction = menu->addAction(
+        QIcon::fromTheme(QStringLiteral("application-exit"), QIcon(QStringLiteral(":/icons/quit.svg"))),
+        tr("Quit"));
+    m_sni->setStandardActionsEnabled(false);
     m_sni->setContextMenu(menu);
 
     connect(toggleAction, &QAction::triggered, this, &TrayIcon::toggleWindow);
@@ -73,6 +85,8 @@ void TrayIcon::updatePlayPauseIcon()
     if (!m_playPauseAction || !m_player)
         return;
     const bool playing = m_player->state() == MediaPlayerManager::PlaybackState::Playing;
-    m_playPauseAction->setIcon(QIcon::fromTheme(playing ? QStringLiteral("media-playback-pause")
-                                                        : QStringLiteral("media-playback-start")));
+    m_playPauseAction->setIcon(QIcon::fromTheme(playing ? QStringLiteral("media-playback-paused-symbolic")
+                                                        : QStringLiteral("media-playback-playing-symbolic"),
+                                                    QIcon(playing ? QStringLiteral(":/icons/pause.svg")
+                                                                  : QStringLiteral(":/icons/play.svg"))));
 }
