@@ -84,6 +84,8 @@ endif()
 
 # TagLib for metadata
 find_package(Taglib 2.0 REQUIRED)
+get_target_property(TAGLIB_INCLUDE_DIR Taglib::Taglib INTERFACE_INCLUDE_DIRECTORIES)
+get_filename_component(TAGLIB_INCLUDE_ROOT "${TAGLIB_INCLUDE_DIR}" DIRECTORY)
 
 # Prefer libunwind for crash backtraces when available.
 find_package(PkgConfig QUIET)
@@ -150,6 +152,8 @@ add_library(QuesterLibrary SHARED
 )
 
 target_include_directories(QuesterLibrary
+    PUBLIC
+        "${TAGLIB_INCLUDE_ROOT}"
     PRIVATE
         src
         ${CMAKE_CURRENT_SOURCE_DIR}/vendor/gist/src
