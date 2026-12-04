@@ -27,6 +27,7 @@ public:
     };
     Q_ENUM(Roles)
 
+    explicit QQueueModel(QObject *parent = nullptr);
     explicit QQueueModel(QueueManager *queueManager, QObject *parent = nullptr);
     ~QQueueModel() override = default;
 
@@ -37,6 +38,8 @@ public:
     int currentIndex() const;
 
     Q_INVOKABLE QVariantMap get(int row) const;
+    // Row index of the first queue item whose album matches (for section headers)
+    Q_INVOKABLE int firstIndexOfSection(const QString &album) const;
 
 public Q_SLOTS:
     void onQueueChanged();

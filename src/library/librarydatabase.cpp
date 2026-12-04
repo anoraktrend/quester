@@ -7,6 +7,8 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QDebug>
+#include <QJsonArray>
+#include <QJsonDocument>
 
 LibraryDatabase::LibraryDatabase(QObject *parent)
     : QObject(parent)
@@ -133,6 +135,15 @@ void LibraryDatabase::createTables()
 
             date_added INTEGER NOT NULL,
             date_modified INTEGER NOT NULL
+        );
+    )");
+
+    query.exec(R"(
+        CREATE TABLE IF NOT EXISTS track_audio_features (
+            file_path TEXT PRIMARY KEY NOT NULL,
+            source_mtime INTEGER NOT NULL,
+            analyzer_version INTEGER NOT NULL,
+            features_json TEXT NOT NULL
         );
     )");
 
@@ -275,8 +286,9 @@ void LibraryDatabase::createViews()
     )");
 
     // Albums view
+    query.exec("DROP VIEW IF EXISTS albums;");
     query.exec(R"(
-        CREATE VIEW IF NOT EXISTS albums AS
+        CREATE VIEW albums AS
         SELECT
             album,
             artist,
@@ -286,7 +298,9 @@ void LibraryDatabase::createViews()
             year,
             COUNT(*) as track_count,
             SUM(duration) as total_duration,
-            MAX(cover_art_path) as cover_art_path
+            MAX(cover_art_path) as cover_art_path,
+            MIN(file_path) as file_path,
+            MIN(id) as track_id
         FROM tracks
         WHERE album != ''
         GROUP BY album, artist, album_artist, musicbrainz_albumid, year;
@@ -779,6 +793,85 @@ QVariantList LibraryDatabase::getAllTracks(const QString &filter, int limit, int
     }
 
     return results;
+}
+
+QStringList LibraryDatabase::getAllTrackFilePaths() const
+{
+    QMutexLocker locker(&m_mutex);
+
+    QStringList paths;
+    QSqlQuery query(m_db);
+    if (!query.exec("SELECT file_path FROM tracks ORDER BY file_path")) {
+        qWarning() << "Failed to get track paths for GIST analysis:" << query.lastError().text();
+        return paths;
+    }
+
+    while (query.next())
+        paths.append(query.value(0).toString());
+    return paths;
+}
+
+QHash<QString, qint64> LibraryDatabase::getGistAudioFeatureMtimes() const
+{
+    QMutexLocker locker(&m_mutex);
+
+    QHash<QString, qint64> mtimes;
+    QSqlQuery query(m_db);
+    if (!query.exec("SELECT file_path, source_mtime FROM track_audio_features WHERE analyzer_version = 1")) {
+        qWarning() << "Failed to get GIST feature cache:" << query.lastError().text();
+        return mtimes;
+    }
+
+    while (query.next())
+        mtimes.insert(query.value(0).toString(), query.value(1).toLongLong());
+    return mtimes;
+}
+
+QVariantList LibraryDatabase::getGistAudioFeatures(const QString &filePath, qint64 sourceMtime) const
+{
+    QMutexLocker locker(&m_mutex);
+
+    QSqlQuery query(m_db);
+    query.prepare("SELECT features_json FROM track_audio_features "
+                  "WHERE file_path = ? AND source_mtime = ? AND analyzer_version = 1");
+    query.addBindValue(filePath);
+    query.addBindValue(sourceMtime);
+    if (!query.exec()) {
+        qWarning() << "Failed to get GIST features for" << filePath << query.lastError().text();
+        return {};
+    }
+    if (!query.next())
+        return {};
+
+    const QJsonDocument document = QJsonDocument::fromJson(query.value(0).toByteArray());
+    if (!document.isArray()) {
+        qWarning() << "Invalid stored GIST features for" << filePath;
+        return {};
+    }
+    return document.array().toVariantList();
+}
+
+bool LibraryDatabase::saveGistAudioFeatures(const QString &filePath, qint64 sourceMtime,
+                                            const QVariantList &features)
+{
+    QMutexLocker locker(&m_mutex);
+
+    QSqlQuery query(m_db);
+    query.prepare("INSERT INTO track_audio_features "
+                  "(file_path, source_mtime, analyzer_version, features_json) "
+                  "VALUES (?, ?, 1, ?) "
+                  "ON CONFLICT(file_path) DO UPDATE SET "
+                  "source_mtime = excluded.source_mtime, "
+                  "analyzer_version = excluded.analyzer_version, "
+                  "features_json = excluded.features_json");
+    query.addBindValue(filePath);
+    query.addBindValue(sourceMtime);
+    query.addBindValue(QJsonDocument(QJsonArray::fromVariantList(features)).toJson(QJsonDocument::Compact));
+    if (!query.exec()) {
+        qWarning() << "Failed to save GIST features for" << filePath << query.lastError().text();
+        return false;
+    }
+    return true;
 }
 
 QVariantList LibraryDatabase::getTracksByArtist(const QString &artist, int limit, int offset) const

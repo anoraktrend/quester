@@ -1,7 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
-import Quester 1.0
+import net.helltop.quester 1.0
 import org.kde.kirigami as Kirigami
 
 Kirigami.ScrollablePage {
@@ -10,18 +10,17 @@ Kirigami.ScrollablePage {
     background: Rectangle { color: Qt.rgba(0, 0, 0, 0.55) }
 
     property int timePeriod: 0 // 0: Weekly, 1: Monthly, 2: Yearly, 3: All Time
-    property var statistics
     property var stats: {
         if (timePeriod === 0)
-            return mpdClient.weeklyStats;
+            return StatisticsManager.getWeeklyStats();
 
         if (timePeriod === 1)
-            return mpdClient.monthlyStats;
+            return StatisticsManager.getMonthlyStats();
 
         if (timePeriod === 2)
-            return mpdClient.yearlyStats;
+            return StatisticsManager.getYearlyStats();
 
-        return mpdClient.allTimeStats;
+        return StatisticsManager.getAllTimeStats();
     }
     property string wrappedImagePath: ""
     property bool generatingWrapped: false
@@ -183,9 +182,9 @@ Kirigami.ScrollablePage {
                 onClicked: {
                     generatingWrapped = true;
                     var periodStr = ["weekly", "monthly", "yearly", "all"][timePeriod];
-                    statistics.fetchExternalActivityData(periodStr);
+                    StatisticsManager.fetchExternalActivityData(periodStr);
                     Qt.callLater(function() {
-                        wrappedImagePath = statistics.generateWrappedImage(periodStr);
+                        wrappedImagePath = StatisticsManager.generateWrappedImage(periodStr);
                         generatingWrapped = false;
                     });
                 }
@@ -200,17 +199,17 @@ Kirigami.ScrollablePage {
             Kirigami.Heading {
                 level: 2
                 text: qsTr("External Data")
-                visible: statistics.externalActivityData && Object.keys(statistics.externalActivityData).length > 0
+                visible: StatisticsManager.externalActivityData !== undefined && Object.keys(StatisticsManager.externalActivityData).length > 0
             }
 
             Kirigami.Heading {
                 level: 3
                 text: qsTr("From ListenBrainz")
-                visible: !!(statistics.externalActivityData && statistics.externalActivityData.listenbrainz && statistics.externalActivityData.listenbrainz.lb_top_artists)
+                visible: StatisticsManager.externalActivityData !== undefined && StatisticsManager.externalActivityData.listenbrainz !== undefined && StatisticsManager.externalActivityData.listenbrainz.lb_top_artists !== undefined
             }
 
             Repeater {
-                model: statistics.externalActivityData && statistics.externalActivityData.listenbrainz ? statistics.externalActivityData.listenbrainz.lb_top_artists : []
+                model: StatisticsManager.externalActivityData !== undefined && StatisticsManager.externalActivityData.listenbrainz !== undefined ? StatisticsManager.externalActivityData.listenbrainz.lb_top_artists : []
 
                 delegate: ItemDelegate {
                     width: parent.width
@@ -229,13 +228,13 @@ Kirigami.ScrollablePage {
                             id: lbArtistThumb
                             size: 40
                             circle: true
-                            artUrl: statistics.artistImageUrl(modelData.name || "")
+                            artUrl: StatisticsManager.artistImageUrl(modelData.name || "")
                             artistName: modelData.name || ""
                             Layout.alignment: Qt.AlignVCenter
 
                             Component.onCompleted: {
                                 if (artUrl === "" && modelData.name) {
-                                    mpdClient.fetchArtistImage(modelData.name, function(url) {
+                                    StatisticsManager.fetchArtistImage(modelData.name, function(url) {
                                         if (url) lbArtistThumb.artUrl = url;
                                     });
                                 }
@@ -247,12 +246,16 @@ Kirigami.ScrollablePage {
                                 level: 4
                                 text: modelData.name || ""
                                 font.bold: true
+                                Layout.fillWidth: true
+                                wrapMode: Text.WrapAtWordBoundaryOrAnywhere
                             }
 
                             Text {
                                 text: (modelData.listen_count || 0) + " listens"
                                 font.pixelSize: 12
                                 color: Qt.rgba(1, 1, 1, 0.6)
+                                Layout.fillWidth: true
+                                wrapMode: Text.WrapAtWordBoundaryOrAnywhere
                             }
 
                         }
@@ -267,11 +270,11 @@ Kirigami.ScrollablePage {
                 level: 3
                 text: qsTr("From Last.fm")
                 Layout.topMargin: Kirigami.Units.mediumSpacing
-                visible: !!(statistics.externalActivityData && statistics.externalActivityData.lastfm && statistics.externalActivityData.lastfm.top_tracks)
+                visible: StatisticsManager.externalActivityData !== undefined && StatisticsManager.externalActivityData.lastfm !== undefined && StatisticsManager.externalActivityData.lastfm.top_tracks !== undefined
             }
 
             Repeater {
-                model: statistics.externalActivityData && statistics.externalActivityData.lastfm ? statistics.externalActivityData.lastfm.top_tracks : []
+                model: StatisticsManager.externalActivityData !== undefined && StatisticsManager.externalActivityData.lastfm !== undefined ? StatisticsManager.externalActivityData.lastfm.top_tracks : []
 
                 delegate: ItemDelegate {
                     width: parent.width
@@ -289,13 +292,13 @@ Kirigami.ScrollablePage {
                         ArtThumbnail {
                             id: lfmTrackThumb
                             size: 40
-                            artUrl: statistics.artistImageUrl(modelData.artist || "")
+                            artUrl: StatisticsManager.artistImageUrl(modelData.artist || "")
                             artistName: modelData.artist || ""
                             Layout.alignment: Qt.AlignVCenter
 
                             Component.onCompleted: {
                                 if (artUrl === "" && modelData.artist) {
-                                    mpdClient.fetchArtistImage(modelData.artist, function(url) {
+                                    StatisticsManager.fetchArtistImage(modelData.artist, function(url) {
                                         if (url) lfmTrackThumb.artUrl = url;
                                     });
                                 }
@@ -309,12 +312,16 @@ Kirigami.ScrollablePage {
                                 text: modelData.title || ""
                                 font.bold: true
                                 color: "white"
+                                Layout.fillWidth: true
+                                wrapMode: Text.WrapAtWordBoundaryOrAnywhere
                             }
 
                             Text {
                                 text: modelData.artist || ""
                                 font.pixelSize: 12
                                 color: Qt.rgba(1, 1, 1, 0.6)
+                                Layout.fillWidth: true
+                                wrapMode: Text.WrapAtWordBoundaryOrAnywhere
                             }
 
                         }
@@ -355,13 +362,13 @@ Kirigami.ScrollablePage {
                             id: artistThumb
                             size: 48
                             circle: true
-                            artUrl: statistics.artistImageUrl(modelData.name || "")
+                            artUrl: StatisticsManager.artistImageUrl(modelData.name || "")
                             artistName: modelData.name || ""
                             Layout.alignment: Qt.AlignVCenter
 
                             Component.onCompleted: {
                                 if (artUrl === "" && modelData.name) {
-                                    mpdClient.fetchArtistImage(modelData.name, function(url) {
+                                    StatisticsManager.fetchArtistImage(modelData.name, function(url) {
                                         if (url) artistThumb.artUrl = url;
                                     });
                                 }
@@ -373,6 +380,7 @@ Kirigami.ScrollablePage {
                             Layout.fillWidth: true
                             font.bold: true
                             color: "white"
+                            wrapMode: Text.WrapAtWordBoundaryOrAnywhere
                         }
 
                         Text {
@@ -412,13 +420,13 @@ Kirigami.ScrollablePage {
                         ArtThumbnail {
                             id: trackThumb
                             size: 48
-                            artUrl: statistics.artistImageUrl(modelData.artist || "")
+                            artUrl: StatisticsManager.artistImageUrl(modelData.artist || "")
                             artistName: modelData.artist || ""
                             Layout.alignment: Qt.AlignVCenter
 
                             Component.onCompleted: {
                                 if (artUrl === "" && modelData.artist) {
-                                    mpdClient.fetchArtistImage(modelData.artist, function(url) {
+                                    StatisticsManager.fetchArtistImage(modelData.artist, function(url) {
                                         if (url) trackThumb.artUrl = url;
                                     });
                                 }
@@ -432,12 +440,16 @@ Kirigami.ScrollablePage {
                                 text: modelData.title
                                 font.bold: true
                                 color: "white"
+                                Layout.fillWidth: true
+                                wrapMode: Text.WrapAtWordBoundaryOrAnywhere
                             }
 
                             Text {
                                 text: modelData.artist
                                 font.pixelSize: 12
                                 color: Qt.rgba(1, 1, 1, 0.6)
+                                Layout.fillWidth: true
+                                wrapMode: Text.WrapAtWordBoundaryOrAnywhere
                             }
 
                         }
@@ -478,7 +490,7 @@ Kirigami.ScrollablePage {
                         ArtThumbnail {
                             id: albumThumb
                             size: 48
-                            artUrl: mpdClient.albumArtUrl(modelData.artist || "", modelData.name || "", modelData.mbid || "")
+                            artUrl: StatisticsManager.albumArtUrl(modelData.artist || "", modelData.name || "")
                             Layout.alignment: Qt.AlignVCenter
                         }
 
@@ -489,6 +501,8 @@ Kirigami.ScrollablePage {
                                 text: modelData.name
                                 font.bold: true
                                 color: "white"
+                                Layout.fillWidth: true
+                                wrapMode: Text.WrapAtWordBoundaryOrAnywhere
                             }
 
                             Text {
@@ -496,6 +510,8 @@ Kirigami.ScrollablePage {
                                 font.pixelSize: 12
                                 color: Qt.rgba(1, 1, 1, 0.6)
                                 visible: modelData.artist !== undefined && modelData.artist !== ""
+                                Layout.fillWidth: true
+                                wrapMode: Text.WrapAtWordBoundaryOrAnywhere
                             }
                         }
 

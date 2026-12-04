@@ -5,10 +5,12 @@
 #include <QSqlDatabase>
 #include <QSqlQuery>
 #include <QSqlError>
+#include <QHash>
 #include <QVariant>
 #include <QVariantList>
 #include <QVariantMap>
 #include <QString>
+#include <QStringList>
 #include <QDir>
 #include <QStandardPaths>
 #include <QMutex>
@@ -111,12 +113,14 @@ public:
 
     // Get all tracks (with optional filter)
     QVariantList getAllTracks(const QString &filter = QString(), int limit = -1, int offset = 0) const;
+    QStringList getAllTrackFilePaths() const;
+    QHash<QString, qint64> getGistAudioFeatureMtimes() const;
+    QVariantList getGistAudioFeatures(const QString &filePath, qint64 sourceMtime) const;
+    bool saveGistAudioFeatures(const QString &filePath, qint64 sourceMtime, const QVariantList &features);
 
     // Get tracks by artist
     QVariantList getTracksByArtist(const QString &artist, int limit = -1, int offset = 0) const;
 
-    // Get tracks by album
-    QVariantList getTracksByAlbum(const QString &album, const QString &artist = QString(), int limit = -1, int offset = 0) const;
 
     // Artist operations
     struct Artist {
@@ -147,6 +151,9 @@ public:
     QVariantList getAllAlbums() const;
     QVariantList getAlbumsByArtist(const QString &artist) const;
     std::optional<Album> getAlbum(const QString &name, const QString &artist, const QString &albumArtist = QString()) const;
+
+    // QML: tracks of an album for "play album" (queue the full track list)
+    Q_INVOKABLE QVariantList getTracksByAlbum(const QString &album, const QString &artist = QString(), int limit = -1, int offset = 0) const;
 
     // Genre operations
     QVariantList getAllGenres() const;
@@ -193,6 +200,9 @@ public:
     // Get database connection for models
     QSqlDatabase database() const { return m_db; }
 
+    // Get database path for creating separate connections
+    QString databasePath() const { return m_dbPath; }
+
     // Execute a query with proper locking (for external use)
     template<typename Func>
     auto executeWithLock(Func &&func) const -> decltype(func(std::declval<QSqlDatabase&>()))
@@ -212,6 +222,8 @@ protected:
     void createIndexes();
     void createViews();
     void runMigrations();
+
+public:
     Track trackFromQuery(const QSqlQuery &query) const;
     QVariantMap trackToMap(const Track &track) const;
     QVariantMap artistToMap(const Artist &artist) const;

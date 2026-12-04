@@ -12,7 +12,10 @@
 #include <QVariantMap>
 #include <QVariantList>
 
-#include "quester.h"
+class MediaPlayerManager;
+class QueueManager;
+class PlaylistManager;
+class QQuickWindow;
 
 struct MprisPlaylist {
     QDBusObjectPath id;
@@ -37,13 +40,15 @@ class DBusService : public QObject
     Q_OBJECT
 
 public:
-    explicit DBusService(MpdClient *mpdClient, QObject *parent = nullptr);
+    explicit DBusService(MediaPlayerManager *player, QueueManager *queue, PlaylistManager *playlists, QObject *parent = nullptr);
     ~DBusService() override;
 
     DBusService(const DBusService&) = delete;
     DBusService& operator=(const DBusService&) = delete;
     DBusService(DBusService&&) = delete;
     DBusService& operator=(DBusService&&) = delete;
+
+    void setWindow(QQuickWindow *window);
 
     // Helper methods for Adaptors
     bool canQuit() const { return true; }
@@ -67,7 +72,7 @@ public:
     void setRate(double rate);
     double minimumRate() const { return 1.0; }
     double maximumRate() const { return 1.0; }
-    bool shuffle() const { return m_mpdClient->random(); }
+    bool shuffle() const;
     void setShuffle(bool shuffle);
     QString loopStatus() const;
     void setLoopStatus(const QString &status);
@@ -112,17 +117,21 @@ signals:
     void TrackMetadataChanged(const QDBusObjectPath &track, const QVariantMap &metadata);
 
 private:
-    MpdClient *m_mpdClient;
+    MediaPlayerManager *m_player = nullptr;
+    QueueManager *m_queue = nullptr;
+    PlaylistManager *m_playlists = nullptr;
+    QQuickWindow *m_window = nullptr;
     QDBusConnection m_connection;
 
     void broadcastProperties();
+    void connectPlayerSignals();
     auto createTrackId(const QString &uri) const -> QString;
     auto uriFromTrackId(const QString &trackId) const -> QString;
     auto trackIdToPosition(const QString &trackId) const -> int;
     auto positionToTrackId(int position) const -> QString;
 
 private:
-    auto getMetadataForTrack(const QueueItem &item) const -> QVariantMap;
+    auto getMetadataForTrack(const QVariantMap &item) const -> QVariantMap;
     mutable QHash<QString, QString> m_trackIdToUri;
     mutable QHash<QString, QString> m_uriToTrackId;
 };

@@ -9,6 +9,7 @@
 #include <taglib/fileref.h>
 #include <taglib/tag.h>
 #include <taglib/audioproperties.h>
+#include <taglib/vorbisfile.h>
 
 TrackMetadata::TrackMetadata(QObject *parent)
     : QObject(parent)
@@ -58,8 +59,12 @@ std::optional<TrackMetadata::Metadata> TrackMetadata::extractWithTagLib(const QS
     }
 
     // Try to get album artist from common locations
-    // This is a simplified version - format-specific extraction would need more work
     meta.albumArtist = meta.artist;
+
+    // Note: TagLib::FileRef provides basic tags for all supported formats.
+    // For format-specific features (ID3v2 frames, Vorbis comments, etc.),
+    // we would need format-specific file classes, but the basic tags
+    // from FileRef should be sufficient for most use cases.
 
     return meta;
 }
@@ -72,17 +77,140 @@ std::optional<QByteArray> TrackMetadata::extractCoverArt(const QString &filePath
     }
 
     TagLib::FileRef fileRef(filePath.toUtf8().constData());
-    if (fileRef.isNull()) {
+    if (fileRef.isNull() || !fileRef.tag()) {
         return std::nullopt;
     }
 
     TagLib::Tag *tag = fileRef.tag();
+
+    // Try format-specific extraction based on file extension
+    QString suffix = info.suffix().toLower();
+    std::optional<QByteArray> result;
+
+    if (suffix == "mp3" || suffix == "mp2" || suffix == "mp1") {
+        // ID3v2 tags need to be cast from TagLib::Tag*
+        auto *id3v2Tag = dynamic_cast<TagLib::ID3v2::Tag*>(fileRef.tag());
+        if (id3v2Tag) result = extractCoverArtId3v2(id3v2Tag, mimeType);
+    } else if (suffix == "flac") {
+        auto *flacFile = dynamic_cast<TagLib::FLAC::File*>(fileRef.file());
+        if (flacFile) result = extractCoverArtFlac(flacFile, mimeType);
+    } else if (suffix == "m4a" || suffix == "mp4" || suffix == "aac") {
+        auto *mp4File = dynamic_cast<TagLib::MP4::File*>(fileRef.file());
+        if (mp4File) result = extractCoverArtMp4(mp4File, mimeType);
+    } else if (suffix == "ogg" || suffix == "oga" || suffix == "opus") {
+        auto *vorbisFile = dynamic_cast<TagLib::Vorbis::File*>(fileRef.file());
+        if (vorbisFile) result = extractCoverArtVorbis(vorbisFile, mimeType);
+    }
+
+    return result;
+}
+
+std::optional<QByteArray> TrackMetadata::extractCoverArtId3v2(TagLib::ID3v2::Tag *tag, QString *mimeType) const
+{
     if (!tag) return std::nullopt;
 
-    // Try to get cover art from the tag (if supported by the file format)
-    // Note: This is a simplified version - full format-specific extraction would be more complex
-    Q_UNUSED(tag);
-    Q_UNUSED(mimeType);
+    // Look for APIC (Attached Picture) frames
+    TagLib::ID3v2::FrameList frames = tag->frameList("APIC");
+    for (const auto *frame : frames) {
+        auto *picFrame = dynamic_cast<const TagLib::ID3v2::AttachedPictureFrame*>(frame);
+        if (picFrame && picFrame->type() == TagLib::ID3v2::AttachedPictureFrame::FrontCover) {
+            if (mimeType) *mimeType = QString::fromUtf8(picFrame->mimeType().toCString(true));
+            // Copy data instead of using fromRawData (which doesn't own the data)
+            return QByteArray(reinterpret_cast<const char*>(picFrame->picture().data()), picFrame->picture().size());
+        }
+    }
+
+    // Fallback: any picture frame
+    for (const auto *frame : frames) {
+        auto *picFrame = dynamic_cast<const TagLib::ID3v2::AttachedPictureFrame*>(frame);
+        if (picFrame) {
+            if (mimeType) *mimeType = QString::fromUtf8(picFrame->mimeType().toCString(true));
+            return QByteArray(reinterpret_cast<const char*>(picFrame->picture().data()), picFrame->picture().size());
+        }
+    }
+
+    return std::nullopt;
+}
+
+std::optional<QByteArray> TrackMetadata::extractCoverArtFlac(TagLib::FLAC::File *file, QString *mimeType) const
+{
+    if (!file) return std::nullopt;
+
+    auto picList = file->pictureList();
+    for (const auto *pic : picList) {
+        if (pic->type() == TagLib::FLAC::Picture::FrontCover) {
+            if (mimeType) *mimeType = QString::fromUtf8(pic->mimeType().toCString(true));
+            // Copy data instead of using fromRawData (which doesn't own the data)
+            return QByteArray(reinterpret_cast<const char*>(pic->data().data()), pic->data().size());
+        }
+    }
+
+    // Fallback: any picture
+    if (!picList.isEmpty()) {
+        auto *pic = picList[0];
+        if (mimeType) *mimeType = QString::fromUtf8(pic->mimeType().toCString(true));
+        return QByteArray(reinterpret_cast<const char*>(pic->data().data()), pic->data().size());
+    }
+
+    return std::nullopt;
+}
+
+std::optional<QByteArray> TrackMetadata::extractCoverArtMp4(TagLib::MP4::File *file, QString *mimeType) const
+{
+    if (!file) return std::nullopt;
+
+    auto *tag = file->tag();
+    if (!tag) return std::nullopt;
+
+    // MP4 cover art is in "covr" atom - access via itemMap
+    auto itemMap = tag->itemMap();
+    auto it = itemMap.find("covr");
+    if (it != itemMap.end()) {
+        const TagLib::MP4::Item &item = it->second;
+        // Try to get cover art from the item
+        TagLib::MP4::CoverArtList coverArt = item.toCoverArtList();
+        for (const auto &art : coverArt) {
+            if (mimeType) {
+                if (art.format() == TagLib::MP4::CoverArt::JPEG) *mimeType = "image/jpeg";
+                else if (art.format() == TagLib::MP4::CoverArt::PNG) *mimeType = "image/png";
+                else *mimeType = "image/jpeg";
+            }
+            // Copy data instead of using fromRawData (which doesn't own the data)
+            return QByteArray(reinterpret_cast<const char*>(art.data().data()), art.data().size());
+        }
+    }
+
+    return std::nullopt;
+}
+
+std::optional<QByteArray> TrackMetadata::extractCoverArtVorbis(TagLib::Vorbis::File *file, QString *mimeType) const
+{
+    if (!file) return std::nullopt;
+
+    auto *tag = file->tag();
+    if (!tag) return std::nullopt;
+
+    // Vorbis comments can have METADATA_BLOCK_PICTURE (base64 encoded)
+    TagLib::Ogg::XiphComment *xiphComment = dynamic_cast<TagLib::Ogg::XiphComment*>(tag);
+    if (!xiphComment) return std::nullopt;
+
+    // fieldListMap returns std::map<TagLib::String, TagLib::StringList>
+    auto fieldMap = xiphComment->fieldListMap();
+    TagLib::String key = "METADATA_BLOCK_PICTURE";
+    auto it = fieldMap.find(key);
+    if (it == fieldMap.end()) {
+        return std::nullopt;
+    }
+
+    const TagLib::StringList &pictureFields = it->second;
+    for (const auto &picData : pictureFields) {
+        QByteArray decoded = QByteArray::fromBase64(picData.toCString(true));
+        if (!decoded.isEmpty()) {
+            if (mimeType) *mimeType = "image/jpeg"; // Assume JPEG, actual type in decoded data
+            return decoded;
+        }
+    }
+
     return std::nullopt;
 }
 
@@ -150,18 +278,13 @@ bool TrackMetadata::isSupported(const QString &filePath)
     return supported.contains(suffix);
 }
 
-// Placeholder implementations for format-specific methods (not used in simplified version)
+// Placeholder implementations for format-specific extraction (not used in simplified version)
 void TrackMetadata::extractId3v2(TagLib::ID3v2::Tag *, Metadata &) const {}
 void TrackMetadata::extractXiphComment(TagLib::Ogg::XiphComment *, Metadata &) const {}
 void TrackMetadata::extractFlac(TagLib::FLAC::File *, Metadata &) const {}
 void TrackMetadata::extractMp4(TagLib::MP4::File *, Metadata &) const {}
 void TrackMetadata::extractApe(TagLib::APE::File *, Metadata &) const {}
 void TrackMetadata::extractVorbis(TagLib::Vorbis::File *, Metadata &) const {}
-
-std::optional<QByteArray> TrackMetadata::extractCoverArtId3v2(TagLib::ID3v2::Tag *, QString *) const { return std::nullopt; }
-std::optional<QByteArray> TrackMetadata::extractCoverArtFlac(TagLib::FLAC::File *, QString *) const { return std::nullopt; }
-std::optional<QByteArray> TrackMetadata::extractCoverArtMp4(TagLib::MP4::File *, QString *) const { return std::nullopt; }
-std::optional<QByteArray> TrackMetadata::extractCoverArtVorbis(TagLib::Vorbis::File *, QString *) const { return std::nullopt; }
 
 QString TrackMetadata::getFrameText(TagLib::ID3v2::Tag *, const char *) { return QString(); }
 QString TrackMetadata::getXiphField(TagLib::Ogg::XiphComment *, const char *) { return QString(); }

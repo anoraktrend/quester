@@ -21,13 +21,16 @@ const QSize CoverArtProvider::THUMBNAIL_LARGE(256, 256);
 CoverArtProvider::CoverArtProvider(QObject *parent)
     : QObject(parent)
 {
-    m_thumbnailCacheDir = QStandardPaths::writableLocation(QStandardPaths::CacheLocation) + "/thumbnails";
+    // Follow freedesktop thumbnail spec: ~/.cache/thumbnails/
+    // Use GenericCacheLocation to get the base cache directory (~/.cache)
+    m_thumbnailCacheDir = QStandardPaths::writableLocation(QStandardPaths::GenericCacheLocation) + "/thumbnails";
+    
     QDir dir(m_thumbnailCacheDir);
     if (!dir.exists()) {
         dir.mkpath(".");
     }
 
-    // Create size subdirectories
+    // Create size subdirectories (freedesktop spec: normal=128x128, large=256x256)
     QDir normalDir(m_thumbnailCacheDir + "/normal");
     if (!normalDir.exists()) normalDir.mkpath(".");
     QDir largeDir(m_thumbnailCacheDir + "/large");
@@ -113,24 +116,27 @@ std::optional<CoverArtProvider::ArtResult> CoverArtProvider::getCoverArtSync(con
 
 bool CoverArtProvider::saveToThumbnailCache(const QString &filePath, const QByteArray &data, const QString &mimeType)
 {
-    // Save to both normal and large sizes
     QImage image = QImage::fromData(data);
     if (image.isNull()) return false;
 
-    bool ok1 = saveFreedesktopThumbnail(filePath, data, mimeType, THUMBNAIL_NORMAL);
+    // Determine format from mimeType
+    QString format = "JPEG";
+    QString ext = ".jpg";
+    if (mimeType == "image/png") {
+        format = "PNG";
+        ext = ".png";
+    } else if (mimeType == "image/webp") {
+        format = "WEBP";
+        ext = ".webp";
+    }
+
+    bool ok1 = saveFreedesktopThumbnail(filePath, image, THUMBNAIL_NORMAL, format, ext);
     bool ok2 = true;
 
     // Create large thumbnail if image is larger
     if (image.width() > THUMBNAIL_LARGE.width() || image.height() > THUMBNAIL_LARGE.height()) {
         QImage large = image.scaled(THUMBNAIL_LARGE, Qt::KeepAspectRatio, Qt::SmoothTransformation);
-        QByteArray largeData;
-        QBuffer buffer(&largeData);
-        buffer.open(QIODevice::WriteOnly);
-        QString format = mimeType == "image/png" ? "PNG" : "JPEG";
-        ok2 = large.save(&buffer, format.toUtf8().constData(), 85);
-        if (ok2) {
-            saveFreedesktopThumbnail(filePath, largeData, mimeType, THUMBNAIL_LARGE);
-        }
+        ok2 = saveFreedesktopThumbnail(filePath, large, THUMBNAIL_LARGE, format, ext);
     }
 
     return ok1 && ok2;
@@ -144,16 +150,19 @@ std::optional<CoverArtProvider::ArtResult> CoverArtProvider::getFromThumbnailCac
 void CoverArtProvider::clearThumbnailCache(const QString &filePath)
 {
     QString hash = computeFileUrlHash(filePath);
+    QStringList extensions = {".jpg", ".png", ".webp"};
 
-    QString normalPath = m_thumbnailCacheDir + "/normal/" + hash + ".png";
-    QString largePath = m_thumbnailCacheDir + "/large/" + hash + ".png";
+    for (const QString &ext : extensions) {
+        QString normalPath = m_thumbnailCacheDir + "/normal/" + hash + ext;
+        QString largePath = m_thumbnailCacheDir + "/large/" + hash + ext;
 
-    QFile::remove(normalPath);
-    QFile::remove(largePath);
+        QFile::remove(normalPath);
+        QFile::remove(largePath);
 
-    // Also remove .mtime files if they exist
-    QFile::remove(normalPath + ".mtime");
-    QFile::remove(largePath + ".mtime");
+        // Also remove .mtime files if they exist
+        QFile::remove(normalPath + ".mtime");
+        QFile::remove(largePath + ".mtime");
+    }
 }
 
 void CoverArtProvider::setOnlineLookupEnabled(bool enabled)
@@ -208,9 +217,22 @@ std::optional<CoverArtProvider::ArtResult> CoverArtProvider::getFreedesktopArt(c
 {
     QString hash = computeFileUrlHash(filePath);
     QString sizeDir = (size.width() <= 128) ? "normal" : "large";
-    QString thumbPath = m_thumbnailCacheDir + "/" + sizeDir + "/" + hash + ".png";
+    QStringList extensions = {".jpg", ".png", ".webp"};
 
-    if (!QFile::exists(thumbPath)) {
+    QString thumbPath;
+    QString mimeType;
+    for (const QString &ext : extensions) {
+        QString testPath = m_thumbnailCacheDir + "/" + sizeDir + "/" + hash + ext;
+        if (QFile::exists(testPath)) {
+            thumbPath = testPath;
+            if (ext == ".png") mimeType = "image/png";
+            else if (ext == ".webp") mimeType = "image/webp";
+            else mimeType = "image/jpeg";
+            break;
+        }
+    }
+
+    if (thumbPath.isEmpty() || !QFile::exists(thumbPath)) {
         return std::nullopt;
     }
 
@@ -227,31 +249,46 @@ std::optional<CoverArtProvider::ArtResult> CoverArtProvider::getFreedesktopArt(c
 
     ArtResult result;
     result.data = data;
-    result.mimeType = "image/png";
+    result.mimeType = mimeType;
     result.source = "freedesktop";
     result.size = image.size();
     return result;
 }
 
-bool CoverArtProvider::saveFreedesktopThumbnail(const QString &filePath, const QByteArray &data, const QString &mimeType, const QSize &size)
+bool CoverArtProvider::saveFreedesktopThumbnail(const QString &filePath, const QImage &image, const QSize &size, const QString &format, const QString &ext)
 {
-    QImage image = QImage::fromData(data);
     if (image.isNull()) return false;
 
     // Scale if needed
-    if (image.size() != size) {
-        image = image.scaled(size, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+    QImage scaled = image;
+    if (scaled.size() != size) {
+        scaled = scaled.scaled(size, Qt::KeepAspectRatio, Qt::SmoothTransformation);
     }
 
     QString hash = computeFileUrlHash(filePath);
     QString sizeDir = (size.width() <= 128) ? "normal" : "large";
-    QString thumbPath = m_thumbnailCacheDir + "/" + sizeDir + "/" + hash + ".png";
+    QString thumbPath = m_thumbnailCacheDir + "/" + sizeDir + "/" + hash + ext;
+    QString tempPath = thumbPath + ".tmp";
 
-    QFile file(thumbPath);
+    // Atomic write: write to temp file first, then rename
+    QFile file(tempPath);
     if (!file.open(QIODevice::WriteOnly)) return false;
 
-    bool ok = image.save(&file, "PNG");
+    // Save with appropriate format and quality
+    int quality = (format == "JPEG") ? 85 : -1;
+    bool ok = scaled.save(&file, format.toUtf8().constData(), quality);
+    file.flush();
     file.close();
+
+    if (ok) {
+        // Atomic rename
+        if (QFile::exists(thumbPath)) {
+            QFile::remove(thumbPath);
+        }
+        ok = QFile::rename(tempPath, thumbPath);
+    } else {
+        QFile::remove(tempPath);
+    }
 
     if (ok) {
         // Write mtime file for freedesktop spec compliance
@@ -272,7 +309,19 @@ QString CoverArtProvider::getThumbnailPath(const QString &filePath, const QSize 
 {
     QString hash = computeFileUrlHash(filePath);
     QString sizeDir = (size.width() <= 128) ? "normal" : "large";
-    return m_thumbnailCacheDir + "/" + sizeDir + "/" + hash + ".png";
+    
+    // Check for different extensions in order of preference
+    QStringList extensions = {".jpg", ".png", ".webp"};
+    for (const QString &ext : extensions) {
+        QString localPath = m_thumbnailCacheDir + "/" + sizeDir + "/" + hash + ext;
+        if (QFile::exists(localPath)) {
+            return "file://" + localPath;
+        }
+    }
+    
+    // Default to .jpg if none found
+    QString localPath = m_thumbnailCacheDir + "/" + sizeDir + "/" + hash + ".jpg";
+    return "file://" + localPath;
 }
 
 QString CoverArtProvider::computeFileUrlHash(const QString &filePath) const

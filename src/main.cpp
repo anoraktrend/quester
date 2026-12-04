@@ -1,5 +1,4 @@
 #include "audiovisualizer.h"
-#include "quester.h"
 #include "dbus.h"
 
 // New library/backend headers
@@ -8,6 +7,7 @@
 #include "library/medialibraryscanner.h"
 #include "library/coverartprovider.h"
 #include "library/musicbrainzlookup.h"
+#include "statistics.h"
 #include "player/mediaplayermanager.h"
 #include "player/queuemanager.h"
 #include "player/playlistmanager.h"
@@ -17,7 +17,6 @@
 #include "models/qartistmodel.h"
 #include "models/qqueuemodel.h"
 #include "models/qplaylistmodel.h"
-#include "models/qfilesystemmodel.h"
 #include <QFileInfo>
 #include <QApplication>
 #include <QIcon>
@@ -28,8 +27,13 @@
 #include <iostream>
 #include <QLocale>
 #include <QQmlContext>
+#include <QQmlEngine>
+#include <QSettings>
+#include "settingswrapper.h"
+#include "trayicon.h"
 #include <QtQml>
 #include <QQuickImageProvider>
+#include <QQuickItem>
 #include <QQuickWindow>
 #include <QtQuickControls2/QQuickStyle>
 #include <QStandardPaths>
@@ -40,6 +44,7 @@
 #include <fcntl.h>
 #include <cstring>
 #include <QLocalServer>
+#include <QTimer>
 #include <QLocalSocket>
 #include <QFile>
 #include <QTextStream>
@@ -162,7 +167,7 @@ auto main(int argc, char *argv[]) -> int
     bool startFullscreen = false;
     QString audioSource;
     QString startView = "library";  // Possible values: library, visualizer, queue, playlists, wrapped
-    QString startViewMode = "flow"; // Possible values: flow, grid, browser
+    QString startViewMode = "artists"; // Possible values: tracks, grid, artists
 
     int newArgc = 0;
     for (int i = 0; i < argc; ++i) { // NOLINT
@@ -200,7 +205,7 @@ auto main(int argc, char *argv[]) -> int
         std::cout << "  --no-detach               Run in foreground (do not detach from terminal)\n";
         std::cout << "  --visualizer, -v          Start directly in visualizer mode\n";
         std::cout << "  --view <view>             Start in specific view (library, visualizer, queue, playlists, wrapped)\n";
-        std::cout << "  --view-mode <mode>        Start with specific coverflow mode (flow, grid, browser)\n";
+        std::cout << "  --view-mode <mode>        Start with specific library mode (tracks, grid, artists)\n";
         std::cout << "  --minimized, -m           Start minimized to system tray\n";
         std::cout << "  --fullscreen, -f          Start in fullscreen mode\n";
 #ifdef __APPLE__
@@ -311,6 +316,9 @@ auto main(int argc, char *argv[]) -> int
 
     // Single Instance Check
     QString serverName = QStringLiteral("QuesterSingleInstance");
+    // Test/dev instances can run beside the real app via QUESTER_INSTANCE_SUFFIX
+    if (const QString suffix = qEnvironmentVariable("QUESTER_INSTANCE_SUFFIX"); !suffix.isEmpty())
+        serverName += QStringLiteral("-") + suffix;
     QString user = qgetenv("USER");
     if (user.isEmpty()) {
         serverName += QStringLiteral("-") + QString::number(getuid());
@@ -348,20 +356,19 @@ auto main(int argc, char *argv[]) -> int
         }
     }
 
-    MpdClient mpdClient;
-    DBusService dbusService(&mpdClient);
     AudioVisualizer audioVisualizer;
 
     // Start Single Instance Server
+    QQuickWindow *mainWindow = nullptr;
     QLocalServer singleInstanceServer;
     QLocalServer::removeServer(serverName); // Clean up stale socket
     if (singleInstanceServer.listen(serverName)) {
-        QObject::connect(&singleInstanceServer, &QLocalServer::newConnection, &mpdClient, [&singleInstanceServer, &mpdClient]() -> void {
+        QObject::connect(&singleInstanceServer, &QLocalServer::newConnection, &app, [&singleInstanceServer, &mainWindow]() -> void {
             QLocalSocket *clientConnection = singleInstanceServer.nextPendingConnection();
-            QObject::connect(clientConnection, &QLocalSocket::readyRead, [clientConnection, &mpdClient]() -> void {
+            QObject::connect(clientConnection, &QLocalSocket::readyRead, [clientConnection, &mainWindow]() -> void {
                 QByteArray data = clientConnection->readAll();
                 if (data.startsWith("ACTIVATE")) {
-                    if (auto *win = mpdClient.window()) {
+                    if (auto *win = qobject_cast<QQuickWindow *>(mainWindow)) {
                         win->show();
                         win->raise();
                         win->requestActivate();
@@ -387,32 +394,24 @@ auto main(int argc, char *argv[]) -> int
     QSettings settings("Quester", "Quester");
     if (!audioSource.isEmpty()) {
         settings.setValue("audioSource", audioSource);
-        mpdClient.setAudioSource(audioSource);
         audioVisualizer.setAudioSource(audioSource);
     }
 
-    qmlRegisterUncreatableType<MpdClient>("Quester", 1, 0, "MpdClient", "Enums");
-    qmlRegisterUncreatableType<DBusService>("Quester", 1, 0, "DBusService", "Enums");
-    qmlRegisterUncreatableType<StatisticsManager>("Quester", 1, 0, "StatisticsManager", "Managed by MpdClient");
+    qmlRegisterUncreatableType<DBusService>("net.helltop.quester", 1, 0, "DBusService", "Enums");
 
-    // Register new library/backend types
-    qmlRegisterType<LibraryDatabase>("Quester", 1, 0, "LibraryDatabase");
-    qmlRegisterType<TrackMetadata>("Quester", 1, 0, "TrackMetadata");
-    qmlRegisterType<MediaLibraryScanner>("Quester", 1, 0, "MediaLibraryScanner");
-    qmlRegisterType<CoverArtProvider>("Quester", 1, 0, "CoverArtProvider");
-    qmlRegisterType<MusicBrainzLookup>("Quester", 1, 0, "MusicBrainzLookup");
-    qmlRegisterType<MediaPlayerManager>("Quester", 1, 0, "MediaPlayerManager");
-    qmlRegisterType<QueueManager>("Quester", 1, 0, "QueueManager");
-    qmlRegisterType<PlaylistManager>("Quester", 1, 0, "PlaylistManager");
-    qmlRegisterType<AudioOutputSelector>("Quester", 1, 0, "AudioOutputSelector");
+    // Register backend types (not models)
+    qmlRegisterType<LibraryDatabase>("net.helltop.quester", 1, 0, "LibraryDatabase");
+    qmlRegisterType<TrackMetadata>("net.helltop.quester", 1, 0, "TrackMetadata");
+    qmlRegisterType<MediaLibraryScanner>("net.helltop.quester", 1, 0, "MediaLibraryScanner");
+    qmlRegisterType<CoverArtProvider>("net.helltop.quester", 1, 0, "CoverArtProvider");
+    qmlRegisterType<MusicBrainzLookup>("net.helltop.quester", 1, 0, "MusicBrainzLookup");
+    qmlRegisterType<MediaPlayerManager>("net.helltop.quester", 1, 0, "MediaPlayerManager");
+    qmlRegisterType<QueueManager>("net.helltop.quester", 1, 0, "QueueManager");
+    qmlRegisterType<PlaylistManager>("net.helltop.quester", 1, 0, "PlaylistManager");
+    qmlRegisterType<AudioOutputSelector>("net.helltop.quester", 1, 0, "AudioOutputSelector");
 
-    // Register models
-    qmlRegisterType<QTrackModel>("Quester", 1, 0, "TrackModel");
-    qmlRegisterType<QAlbumModel>("Quester", 1, 0, "AlbumModel");
-    qmlRegisterType<QArtistModel>("Quester", 1, 0, "ArtistModel");
-    qmlRegisterType<QQueueModel>("Quester", 1, 0, "QueueModel");
-    qmlRegisterType<QPlaylistModel>("Quester", 1, 0, "PlaylistModel");
-    qmlRegisterType<QFileBrowserModel>("Quester", 1, 0, "FileBrowserModel");
+    // Register SettingsWrapper
+    qmlRegisterType<SettingsWrapper>("net.helltop.quester", 1, 0, "SettingsWrapper");
 
     QQmlApplicationEngine engine;
     engine.addImageProvider(QStringLiteral("theme"), new ThemeImageProvider); // NOLINT(cppcoreguidelines-owning-memory)
@@ -422,20 +421,60 @@ auto main(int argc, char *argv[]) -> int
     LibraryDatabase libraryDatabase;
     libraryDatabase.initialize();
 
+    StatisticsManager statisticsManager;
+
     TrackMetadata trackMetadata;
-    MediaLibraryScanner libraryScanner(&libraryDatabase);
     CoverArtProvider coverArtProvider;
+    MediaLibraryScanner libraryScanner(&libraryDatabase, &coverArtProvider);
     MusicBrainzLookup musicBrainzLookup;
     MediaPlayerManager mediaPlayerManager;
-    QueueManager queueManager(&mediaPlayerManager);
+    QueueManager queueManager(&mediaPlayerManager, &libraryDatabase);
     PlaylistManager playlistManager(&libraryDatabase);
     AudioOutputSelector audioOutputSelector;
 
     // Connect player to queue manager
     mediaPlayerManager.setQueueManager(&queueManager);
 
-    // Set context properties for QML
-    engine.rootContext()->setContextProperty(QStringLiteral("mpdClient"), &mpdClient);
+    // Create SettingsWrapper
+    SettingsWrapper settingsWrapper;
+
+    // Create DBusService wired to new Qt Multimedia backend
+    DBusService dbusService(&mediaPlayerManager, &queueManager, &playlistManager);
+
+    // System tray (KStatusNotifierItem); window is attached once QML loads
+    TrayIcon trayIcon(nullptr, &mediaPlayerManager);
+
+    // Create model instances
+    QTrackModel trackModel(&libraryDatabase);
+    QAlbumModel albumModel(&libraryDatabase);
+    QArtistModel artistModel(&libraryDatabase);
+    QQueueModel queueModel(&queueManager);
+    QPlaylistModel playlistModel(&libraryDatabase);
+
+    QObject::connect(&playlistManager, &PlaylistManager::playlistCreated, &playlistModel,
+                     [&playlistModel](qint64, const QString &) { playlistModel.refresh(); },
+                     Qt::QueuedConnection);
+    QObject::connect(&playlistManager, &PlaylistManager::playlistUpdated, &playlistModel,
+                     [&playlistModel](qint64) { playlistModel.refresh(); }, Qt::QueuedConnection);
+    QObject::connect(&playlistManager, &PlaylistManager::playlistDeleted, &playlistModel,
+                     [&playlistModel](qint64) { playlistModel.refresh(); }, Qt::QueuedConnection);
+    QObject::connect(&playlistManager, &PlaylistManager::playlistTracksChanged, &playlistModel,
+                     [&playlistModel](qint64) { playlistModel.refresh(); }, Qt::QueuedConnection);
+
+    // Register singletons for QML access (proper Qt 6 way)
+    qmlRegisterSingletonInstance("net.helltop.quester", 1, 0, "LibraryDatabase", &libraryDatabase);
+    qmlRegisterSingletonInstance("net.helltop.quester", 1, 0, "TrackMetadata", &trackMetadata);
+    qmlRegisterSingletonInstance("net.helltop.quester", 1, 0, "MediaLibraryScanner", &libraryScanner);
+    qmlRegisterSingletonInstance("net.helltop.quester", 1, 0, "CoverArtProvider", &coverArtProvider);
+    qmlRegisterSingletonInstance("net.helltop.quester", 1, 0, "MusicBrainzLookup", &musicBrainzLookup);
+    qmlRegisterSingletonInstance("net.helltop.quester", 1, 0, "MediaPlayerManager", &mediaPlayerManager);
+    qmlRegisterSingletonInstance("net.helltop.quester", 1, 0, "QueueManager", &queueManager);
+    qmlRegisterSingletonInstance("net.helltop.quester", 1, 0, "PlaylistManager", &playlistManager);
+    qmlRegisterSingletonInstance("net.helltop.quester", 1, 0, "AudioOutputSelector", &audioOutputSelector);
+    qmlRegisterSingletonInstance("net.helltop.quester", 1, 0, "SettingsWrapper", &settingsWrapper);
+    qmlRegisterSingletonInstance("net.helltop.quester", 1, 0, "StatisticsManager", &statisticsManager);
+
+    // Set context properties for QML (models as context properties)
     engine.rootContext()->setContextProperty(QStringLiteral("dbusService"), &dbusService);
     engine.rootContext()->setContextProperty(QStringLiteral("AudioVisualizer"), &audioVisualizer);
     engine.rootContext()->setContextProperty(QStringLiteral("libraryDatabase"), &libraryDatabase);
@@ -451,10 +490,37 @@ auto main(int argc, char *argv[]) -> int
     engine.rootContext()->setContextProperty(QStringLiteral("startViewMode"), startViewMode);
     engine.rootContext()->setContextProperty(QStringLiteral("startMinimized"), startMinimized);
     engine.rootContext()->setContextProperty(QStringLiteral("startFullscreen"), startFullscreen);
+#ifdef NDEBUG
+    engine.rootContext()->setContextProperty(QStringLiteral("debugBuild"), false);
+#else
+    engine.rootContext()->setContextProperty(QStringLiteral("debugBuild"), true);
+#endif
 
+    // Settings
+    engine.rootContext()->setContextProperty(QStringLiteral("settings"), &settingsWrapper);
+
+    // Model context properties (aliased for QML compatibility)
     // Default music directory
-    QString defaultMusicDir = QStandardPaths::writableLocation(QStandardPaths::MusicLocation);
+    const QString defaultMusicDir = QStandardPaths::writableLocation(QStandardPaths::MusicLocation);
     engine.rootContext()->setContextProperty(QStringLiteral("defaultMusicDir"), defaultMusicDir);
+    engine.rootContext()->setContextProperty(QStringLiteral("trackModel"), &trackModel);
+    engine.rootContext()->setContextProperty(QStringLiteral("albumModel"), &albumModel);
+    engine.rootContext()->setContextProperty(QStringLiteral("artistModel"), &artistModel);
+    engine.rootContext()->setContextProperty(QStringLiteral("queueModel"), &queueModel);
+    engine.rootContext()->setContextProperty(QStringLiteral("playlistModel"), &playlistModel);
+    // Aliases for QML compatibility
+    engine.rootContext()->setContextProperty(QStringLiteral("qQueueModel"), &queueModel);
+    engine.rootContext()->setContextProperty(QStringLiteral("qPlaylistModel"), &playlistModel);
+
+    // Now playing info
+    engine.rootContext()->setContextProperty(QStringLiteral("nowPlayingTitle"), "");
+    engine.rootContext()->setContextProperty(QStringLiteral("nowPlayingArtist"), "");
+
+    // Connect mediaPlayerManager signals to update now playing info
+    QObject::connect(&mediaPlayerManager, &MediaPlayerManager::currentMetadataChanged, [&]() {
+        engine.rootContext()->setContextProperty(QStringLiteral("nowPlayingTitle"), mediaPlayerManager.currentMetadata().value("title").toString());
+        engine.rootContext()->setContextProperty(QStringLiteral("nowPlayingArtist"), mediaPlayerManager.currentMetadata().value("artist").toString());
+    });
 
     const QUrl url(u"qrc:/qml/net/helltop/quester/qml/main.qml"_s);
 
@@ -475,30 +541,246 @@ auto main(int argc, char *argv[]) -> int
         &engine,
         &QQmlApplicationEngine::objectCreated,
         &app,
-        [=, &mpdClient](QObject *obj, const QUrl &objUrl) -> void {
+        [&mainWindow, &dbusService, &trayIcon, &albumModel, &artistModel, url](QObject *obj, const QUrl &objUrl) -> void {
             if (!obj && url == objUrl) {
                 QCoreApplication::exit(-1);
+                return;
             }
-            // Get the main window object from QML and pass it to the MpdClient
-            auto window = qobject_cast<QQuickWindow *>(obj);
-            if (window) {
-                mpdClient.setWindow(window);
-                // Initialize system tray after window is available
-                mpdClient.setupSystemTray();
+            if (auto *win = qobject_cast<QQuickWindow *>(obj)) {
+                mainWindow = win;
+                dbusService.setWindow(win);
+                trayIcon.setWindow(win);
+
+                // Debug: offscreen screenshot capture of the library view modes.
+                // Enable with QUESTER_SHOTS_DIR=/path/to/dir
+                if (!qEnvironmentVariableIsEmpty("QUESTER_SHOTS_DIR")) {
+                    const QString shotsDir = qEnvironmentVariable("QUESTER_SHOTS_DIR");
+                    QDir().mkpath(shotsDir);
+                    QQuickItem *coverFlow = win->findChild<QQuickItem *>(QStringLiteral("coverFlow"));
+                    const QStringList modes = {QStringLiteral("tracks"), QStringLiteral("grid"),
+                                               QStringLiteral("artists")};
+                    int delay = 1500;
+                    for (const QString &mode : modes) {
+                        QTimer::singleShot(delay, win, [win, coverFlow, mode, &albumModel, &artistModel]() {
+                            if (coverFlow) {
+                                coverFlow->setProperty("viewMode", mode);
+                                qDebug() << "SHOT: switched to view mode" << mode
+                                         << "| coverFlow state:" << coverFlow->property("state").toString();
+                                // Dump visibility/size of each library view
+                                const QStringList names = {QStringLiteral("tracksView"), QStringLiteral("artistGridView"),
+                                                           QStringLiteral("albumGridView")};
+                                for (const QString &n : names) {
+                                    if (QQuickItem *it = win->findChild<QQuickItem *>(n)) {
+                                        qDebug() << "  " << n << "visible:" << it->isVisible()
+                                                 << "opacity:" << it->opacity()
+                                                 << "size:" << it->width() << "x" << it->height()
+                                                 << "count:" << it->property("count")
+                                                 << "contentY:" << it->property("contentY");
+                                    } else {
+                                        qDebug() << "  " << n << "NOT FOUND";
+                                    }
+                                }
+                                qDebug() << "  albumModel rows:" << albumModel.rowCount()
+                                         << "| artistModel rows:" << artistModel.rowCount();
+                            }
+                        });
+                        delay += 900;
+                        QTimer::singleShot(delay, win, [win, mode, shotsDir]() {
+                            const QImage img = win->grabWindow();
+                            const QString path = shotsDir + "/shot_" + mode + ".png";
+                            if (img.save(path))
+                                qDebug() << "SHOT SAVED:" << path;
+                            else
+                                qWarning() << "SHOT FAILED:" << path;
+                        });
+                        delay += 200;
+                    }
+                    // Final shots: visualizer view, then queue view (over live visualizer)
+                    QTimer::singleShot(delay + 500, win, [coverFlow]() {
+                        if (coverFlow)
+                            coverFlow->setProperty("state", QStringLiteral("visualizerView"));
+                    });
+                    QTimer::singleShot(delay + 2200, win, [win, shotsDir]() {
+                        const QImage img = win->grabWindow();
+                        const QString path = shotsDir + "/shot_visualizer.png";
+                        if (img.save(path))
+                            qDebug() << "SHOT SAVED:" << path;
+                    });
+                    QTimer::singleShot(delay + 2500, win, [coverFlow]() {
+                        if (coverFlow)
+                            coverFlow->setProperty("state", QStringLiteral("queueView"));
+                    });
+                    QTimer::singleShot(delay + 4200, win, [win, shotsDir]() {
+                        if (QObject *lm = win->findChild<QObject *>(QStringLiteral("queueTracksModel"))) {
+                            const QVariant cnt = lm->property("count");
+                            qDebug() << "QUEUE-PANEL count:" << cnt;
+                            if (cnt.isValid() && cnt.toInt() > 0) {
+                                QVariant row;
+                                if (QMetaObject::invokeMethod(lm, "get", Q_RETURN_ARG(QVariant, row), Q_ARG(int, 0)))
+                                    qDebug() << "QUEUE-PANEL row0:" << row.toMap();
+                            }
+                        }
+                        const QImage img = win->grabWindow();
+                        const QString path = shotsDir + "/shot_queue.png";
+                        if (img.save(path))
+                            qDebug() << "SHOT SAVED:" << path;
+                    });
+                    QTimer::singleShot(delay + 4500, win, []() { QCoreApplication::exit(0); });
+                }
             }
         },
         Qt::QueuedConnection);
 
-    QObject::connect(&mpdClient, &MpdClient::audioSourceChanged, &audioVisualizer, [&mpdClient, &audioVisualizer]() -> void {
-        audioVisualizer.setAudioSource(mpdClient.audioSource());
-    });
-
-    QObject::connect(&app, &QCoreApplication::aboutToQuit, &mpdClient, &MpdClient::cleanup);
     QObject::connect(&app, &QCoreApplication::aboutToQuit, &audioVisualizer, &AudioVisualizer::stop);
     QObject::connect(&app, &QCoreApplication::aboutToQuit, &libraryScanner, &MediaLibraryScanner::cancel);
     QObject::connect(&app, &QCoreApplication::aboutToQuit, &queueManager, &QueueManager::saveQueue);
+    QObject::connect(&app, &QCoreApplication::aboutToQuit, &libraryDatabase, &LibraryDatabase::close);
 
     engine.load(url);
+
+    // Debug: poll visualizer magnitudes (QUESTER_VIZ_PROBE=1)
+    if (!qEnvironmentVariableIsEmpty("QUESTER_VIZ_PROBE")) {
+        qDebug() << "VIZ-PROBE installed";
+        auto *probeTimer = new QTimer(&app); // heap: must outlive this scope
+        QObject::connect(probeTimer, &QTimer::timeout, [&audioVisualizer, &mediaPlayerManager]() {
+            const QList<qreal> mags = audioVisualizer.magnitudes();
+            qreal maxMag = 0;
+            int nonzero = 0;
+            for (qreal m : mags) {
+                if (m > maxMag) maxMag = m;
+                if (m > 0.001) ++nonzero;
+            }
+            const QVariantMap meta = mediaPlayerManager.currentMetadata();
+            qDebug() << "VIZ-PROBE active:" << audioVisualizer.active()
+                     << "bars:" << mags.size()
+                     << "nonzero:" << nonzero
+                     << "max:" << maxMag
+                     << "| now playing:" << meta.value("title").toString()
+                     << "| cover:" << meta.value("coverArtPath").toString();
+        });
+        probeTimer->start(700);
+    }
+
+    // Debug: apply a library filter as the "Filter current view" field would
+    if (!qEnvironmentVariableIsEmpty("QUESTER_TEST_FILTER")) {
+        const QString filterText = qEnvironmentVariable("QUESTER_TEST_FILTER");
+        QTimer::singleShot(1200, &app, [&albumModel, &artistModel, filterText]() {
+            albumModel.setSearchQuery(filterText);
+            artistModel.setSearchQuery(filterText);
+            if (!qEnvironmentVariableIsEmpty("QUESTER_TEST_ARTIST"))
+                albumModel.setArtistFilter(qEnvironmentVariable("QUESTER_TEST_ARTIST"));
+            qDebug() << "TEST-FILTER applied:" << filterText;
+        });
+    }
+
+    // Debug: simulate a UI album play (playNowList with the album's tracks)
+    if (!qEnvironmentVariableIsEmpty("QUESTER_TEST_ALBUM")) {
+        const QString albumName = qEnvironmentVariable("QUESTER_TEST_ALBUM");
+        QTimer::singleShot(4000, &app, [&libraryDatabase, &queueManager, albumName]() {
+            const QVariantList tracks = libraryDatabase.getTracksByAlbum(albumName, QString(), -1, 0);
+            QVariantList items;
+            for (const QVariant &v : tracks) {
+                QVariantMap t = v.toMap();
+                QVariantMap item;
+                item["title"] = t.value("title");
+                item["artist"] = t.value("artist");
+                item["album"] = t.value("album");
+                item["coverArtPath"] = t.value("coverArtPath");
+                item["duration"] = t.value("duration");
+                item["filePath"] = t.value("filePath");
+                item["trackId"] = t.value("id");
+                items.append(item);
+            }
+            const bool ok = QMetaObject::invokeMethod(&queueManager, "playNowList",
+                                      Q_ARG(QVariantList, items));
+            qDebug() << "TEST-ALBUM playNowList:" << albumName
+                     << "| tracks:" << items.size()
+                     << "| invoked:" << ok
+                     << "| queue count after:" << queueManager.count();
+        });
+    }
+
+    // Debug: simulate right-click "Add to Queue" of a single track
+    if (!qEnvironmentVariableIsEmpty("QUESTER_TEST_ADDTRACK")) {
+        const QString addQuery = qEnvironmentVariable("QUESTER_TEST_ADDTRACK");
+        QTimer::singleShot(7000, &app, [&libraryDatabase, &queueManager, addQuery]() {
+            // "Artist|Album|Title" or "Artist|Title" disambiguates;
+            // plain "Title" requires a unique match
+            const QStringList parts = addQuery.split('|');
+            const QString wantTitle = parts.last().trimmed();
+            const QString wantArtist = parts.size() >= 2 ? parts.first().trimmed() : QString();
+            const QString wantAlbum = parts.size() >= 3 ? parts.at(1).trimmed() : QString();
+            const QVariantList results = libraryDatabase.searchTracks(wantTitle, 1000);
+            QVariantMap meta;
+            int exactTitleHits = 0;
+            for (const QVariant &v : results) {
+                const QVariantMap m = v.toMap();
+                if (m.value("title").toString().compare(wantTitle, Qt::CaseInsensitive) != 0)
+                    continue;
+                ++exactTitleHits;
+                const bool artistOk = wantArtist.isEmpty()
+                    || m.value("artist").toString().compare(wantArtist, Qt::CaseInsensitive) == 0;
+                const bool albumOk = wantAlbum.isEmpty()
+                    || m.value("album").toString().compare(wantAlbum, Qt::CaseInsensitive) == 0;
+                if (artistOk && albumOk) {
+                    meta = m;
+                    break;
+                }
+            }
+            if (meta.isEmpty()) {
+                qWarning() << "TEST-ADDTRACK: no match for" << addQuery
+                           << "| exact title hits:" << exactTitleHits;
+                return;
+            }
+            QMetaObject::invokeMethod(&queueManager, "addToQueue",
+                                      Q_ARG(QUrl, QUrl::fromLocalFile(meta.value("filePath").toString())),
+                                      Q_ARG(QVariantMap, meta));
+            qDebug() << "TEST-ADDTRACK added:" << meta.value("title").toString()
+                     << "|" << meta.value("artist").toString()
+                     << "|" << meta.value("album").toString()
+                     << "| queue count now:" << queueManager.count();
+        });
+    }
+
+    // Debug: simulate clicking an artist in the artists view
+    if (!qEnvironmentVariableIsEmpty("QUESTER_TEST_ARTISTCLICK")) {
+        const QString artistName = qEnvironmentVariable("QUESTER_TEST_ARTISTCLICK");
+        QTimer::singleShot(5000, &app, [&engine, artistName]() {
+            const QList<QObject *> roots = engine.rootObjects();
+            if (roots.isEmpty()) return;
+            QVariant ret;
+            const bool ok = QMetaObject::invokeMethod(roots.first(), "openArtistView",
+                                                      Q_RETURN_ARG(QVariant, ret),
+                                                      Q_ARG(QVariant, artistName));
+            qDebug() << "TEST-ARTISTCLICK openArtistView(" << artistName << ") invoked:" << ok;
+        });
+    }
+
+    // Debug: simulate a UI play (playNow with full library metadata)
+    if (!qEnvironmentVariableIsEmpty("QUESTER_TEST_TRACK")) {
+        const QString trackQuery = qEnvironmentVariable("QUESTER_TEST_TRACK");
+        QTimer::singleShot(4000, &app, [&libraryDatabase, &queueManager, trackQuery]() {
+            const QVariantList results = libraryDatabase.searchTracks(trackQuery, 20);
+            QVariantMap meta;
+            for (const QVariant &v : results) {
+                const QVariantMap m = v.toMap();
+                if (m.value("title").toString().compare(trackQuery, Qt::CaseInsensitive) == 0) {
+                    meta = m;
+                    break;
+                }
+            }
+            if (meta.isEmpty()) {
+                qWarning() << "TEST-TRACK: no exact title match for" << trackQuery;
+                return;
+            }
+            const QUrl url = QUrl::fromLocalFile(meta.value("filePath").toString());
+            QMetaObject::invokeMethod(&queueManager, "playNow",
+                                      Q_ARG(QUrl, url),
+                                      Q_ARG(QVariantMap, meta));
+            qDebug() << "TEST-TRACK playNow:" << meta.value("title").toString()
+                     << "| cover:" << meta.value("coverArtPath").toString();
+        });
+    }
 
     return app.exec();
 }

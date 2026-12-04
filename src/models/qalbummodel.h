@@ -21,16 +21,21 @@ public:
         TotalDurationRole,
         CoverArtPathRole,
         MusicBrainzAlbumIdRole,
-        MusicBrainzAlbumArtistIdRole
+        MusicBrainzAlbumArtistIdRole,
+        FilePathRole,
+        TrackIdRole
     };
     Q_ENUM(Roles)
 
+    explicit QAlbumModel(QObject *parent = nullptr);
     explicit QAlbumModel(LibraryDatabase *database, QObject *parent = nullptr);
     ~QAlbumModel() override = default;
 
-    void setQuery(const QString &query = QString());
-    void setArtistFilter(const QString &artist);
-    void refresh();
+    Q_INVOKABLE void setQuery(const QString &query = QString());
+    Q_INVOKABLE void setArtistFilter(const QString &artist);
+    // Filter albums by text (matches album, artist, album_artist)
+    Q_INVOKABLE void setSearchQuery(const QString &query);
+    Q_INVOKABLE void refresh();
 
     QHash<int, QByteArray> roleNames() const override;
     QVariant data(const QModelIndex &index, int role) const override;
@@ -43,6 +48,13 @@ Q_SIGNALS:
 private:
     LibraryDatabase *m_database;
     QString m_baseQuery;
+    QString m_artistFilter;
+    QString m_searchFilter;
+
+    // Rebuilds the WHERE clause from m_artistFilter + m_searchFilter
+    void applyFilters();
+
+    int columnIndexForName(const QString &name) const;
 };
 
 #endif // ALBUMMODEL_H

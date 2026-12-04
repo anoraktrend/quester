@@ -57,6 +57,12 @@ public:
     // Set online lookup enabled
     void setOnlineLookupEnabled(bool enabled);
 
+    // Get local sidecar art (folder.jpg, cover.jpg, etc.)
+    std::optional<ArtResult> getLocalArt(const QString &filePath);
+
+    // Get thumbnail cache path for a file
+    QString getThumbnailPath(const QString &filePath, const QSize &size) const;
+
     // Supported thumbnail sizes
     static const QSize THUMBNAIL_NORMAL;
     static const QSize THUMBNAIL_LARGE;
@@ -69,13 +75,9 @@ private:
     // Embedded art extraction
     std::optional<ArtResult> getEmbeddedArt(const QString &filePath);
 
-    // Local sidecar art (folder.jpg, cover.jpg, etc.)
-    std::optional<ArtResult> getLocalArt(const QString &filePath);
-
     // freedesktop thumbnail cache
     std::optional<ArtResult> getFreedesktopArt(const QString &filePath, const QSize &size = QSize(256, 256));
-    bool saveFreedesktopThumbnail(const QString &filePath, const QByteArray &data, const QString &mimeType, const QSize &size);
-    QString getThumbnailPath(const QString &filePath, const QSize &size) const;
+    bool saveFreedesktopThumbnail(const QString &filePath, const QImage &image, const QSize &size, const QString &format, const QString &ext);
     QString computeFileUrlHash(const QString &filePath) const;
 
     // Online lookup (MusicBrainz Cover Art Archive, Last.fm, etc.)

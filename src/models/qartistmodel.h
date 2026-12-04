@@ -23,10 +23,13 @@ public:
     };
     Q_ENUM(Roles)
 
+    explicit QArtistModel(QObject *parent = nullptr);
     explicit QArtistModel(LibraryDatabase *database, QObject *parent = nullptr);
     ~QArtistModel() override = default;
 
-    void refresh();
+    Q_INVOKABLE void refresh();
+    // Filter artists by name
+    Q_INVOKABLE void setSearchQuery(const QString &query);
 
     QHash<int, QByteArray> roleNames() const override;
     QVariant data(const QModelIndex &index, int role) const override;
@@ -38,6 +41,9 @@ Q_SIGNALS:
 
 private:
     LibraryDatabase *m_database;
+    QString m_searchFilter;
+
+    int columnIndexForName(const QString &name) const;
 };
 
 #endif // ARTISTMODEL_H

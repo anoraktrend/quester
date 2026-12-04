@@ -4,7 +4,7 @@ import QtQuick.Controls
 import QtQuick.Effects
 import QtQuick.Layouts
 import QtQuick.Window
-import Quester 1.0
+import net.helltop.quester 1.0
 import org.kde.kirigami as Kirigami
 
 Kirigami.ApplicationWindow {
@@ -14,6 +14,12 @@ Kirigami.ApplicationWindow {
     property string lastfmAuthToken
     property bool selectionMode: false
     property var selectedAlbums: []
+    property string lastRouletteAlbumKey: ""
+    property string rouletteAlbumName: ""
+    property string rouletteAlbumArtist: ""
+    property string rouletteAlbumCover: ""
+    property bool rouletteHasAlbum: false
+    property string queueSaveResult: ""
     property color themeBackgroundColor: Kirigami.Theme.backgroundColor || "#1a1a1a"
     property color themeViewBackgroundColor: Kirigami.Theme.viewBackgroundColor || "#2a2a2a"
     property color themeAlternateBackgroundColor: Kirigami.Theme.alternateBackgroundColor || "#333333"
@@ -21,8 +27,105 @@ Kirigami.ApplicationWindow {
     property color themeTextColor: Kirigami.Theme.textColor || "#ffffff"
     property color themeHighlightedTextColor: Kirigami.Theme.highlightedTextColor || "#ffffff"
     property color themeButtonBackgroundColor: Kirigami.Theme.buttonBackgroundColor || "#404040"
+    readonly property int queueVisualizerTransitionDuration:
+        debugBuild && visualizerView.settings.debugInstantQueueVisualizerTransition
+        ? 0
+        : Math.round(Kirigami.Units.longDuration *
+                     (debugBuild ? visualizerView.settings.debugQueueVisualizerDurationFactor : 1.0))
+
+    // Drill into an artist's albums (from the artists view)
+    function openArtistView(name) {
+        coverFlow.libraryFilter = ""   // clear the top filter on artist click
+        coverFlow.viewMode = "grid"
+        albumModel.setArtistFilter(name)
+    }
+
+    // Swap to the track view of an album (from flow/grid/artist drilldown)
+    function openTrackView(name, artist, albumModel) {
+        coverFlow.libraryFilter = ""   // clear the top filter on album click
+        albumDetailView.selectedAlbum = albumModel
+        trackModel.setAlbumFilter(name, artist)
+        coverFlow.state = "albumDetailView"
+    }
+
+    // Append a whole album to the queue without playing or replacing it
+    function addAlbumToQueue(name, artist) {
+        var tracks = libraryDatabase.getTracksByAlbum(name, artist)
+        var items = []
+        for (var i = 0; i < tracks.length; i++) {
+            var t = tracks[i]
+            items.push({
+                title: t.title,
+                artist: t.artist,
+                album: t.album,
+                coverArtPath: t.coverArtPath,
+                duration: t.duration,
+                filePath: t.filePath,
+                trackId: t.id
+            })
+        }
+        QueueManager.addToQueue(items)
+    }
+
+    // Play a whole album: enqueue its tracks and start the first one
+    function playAlbumFromLibrary(name, artist, coverArtPath) {
+        var tracks = libraryDatabase.getTracksByAlbum(name, artist)
+        var items = []
+        for (var i = 0; i < tracks.length; i++) {
+            var t = tracks[i]
+            items.push({
+                title: t.title,
+                artist: t.artist,
+                album: t.album,
+                coverArtPath: t.coverArtPath,
+                duration: t.duration,
+                filePath: t.filePath,
+                trackId: t.id
+            })
+        }
+        QueueManager.playNowList(items)
+    }
+
+    function spinAlbumRoulette() {
+        var albums = libraryDatabase.getAllAlbums()
+        var playableAlbums = []
+        for (var i = 0; i < albums.length; i++) {
+            if (albums[i].trackCount > 0 && albums[i].name)
+                playableAlbums.push(albums[i])
+        }
+
+        if (playableAlbums.length === 0) {
+            rouletteAlbumName = qsTr("Your library is empty")
+            rouletteAlbumArtist = qsTr("Add some music, then spin again.")
+            rouletteAlbumCover = ""
+            rouletteHasAlbum = false
+            rouletteReveal.open()
+            return
+        }
+
+        if (playableAlbums.length > 1) {
+            playableAlbums = playableAlbums.filter(function(album) {
+                return album.name + "\u0000" + album.artist !== lastRouletteAlbumKey
+            })
+        }
+        var album = playableAlbums[Math.floor(Math.random() * playableAlbums.length)]
+        lastRouletteAlbumKey = album.name + "\u0000" + album.artist
+        rouletteAlbumName = album.name
+        rouletteAlbumArtist = album.artist || ""
+        rouletteAlbumCover = album.coverArtPath || ""
+        rouletteHasAlbum = true
+        rouletteReveal.open()
+    }
+
+    function playRouletteAlbum() {
+        if (!rouletteHasAlbum)
+            return
+        playAlbumFromLibrary(rouletteAlbumName, rouletteAlbumArtist, rouletteAlbumCover)
+        rouletteReveal.close()
+    }
 
     function formatDuration(ms) {
+        if (ms === undefined || ms === null || isNaN(ms) || ms <= 0) return "–"
         var secs = Math.floor(ms / 1000)
         var mins = Math.floor(secs / 60)
         var hours = Math.floor(mins / 60)
@@ -34,88 +137,346 @@ Kirigami.ApplicationWindow {
         return secs + "s"
     }
 
+    function toggleQueueVisualizer() {
+        coverFlow.state = coverFlow.state === "visualizerView" ? "queueView" : "visualizerView"
+    }
+
+    function animateAlbumArtIntoFlow(sourceItem) {
+        if (!sourceItem || !coverFlow.currentAlbumArt || QueueManager.count === 0) {
+            coverFlow.state = "visualizerView"
+            return
+        }
+
+        albumArtTransitionAnimation.stop()
+        if (albumArtTransition.targetImage)
+            albumArtTransition.targetImage.opacity = 1
+
+        var sourcePoint = sourceItem.mapToItem(window.contentItem, 0, 0)
+        albumArtTransition.source = coverFlow.currentAlbumArt
+        albumArtTransition.x = sourcePoint.x
+        albumArtTransition.y = sourcePoint.y
+        albumArtTransition.width = sourceItem.width
+        albumArtTransition.height = sourceItem.height
+        albumArtTransition.visible = true
+        coverFlow.state = "visualizerView"
+
+        Qt.callLater(function() {
+            var selectedItem = queueTrackFlow.currentItem
+            var targetImage = selectedItem ? selectedItem.coverArtImage : null
+            if (!targetImage) {
+                albumArtTransition.visible = false
+                return
+            }
+
+            var targetPoint = targetImage.mapToItem(window.contentItem, 0, 0)
+            var targetEnd = targetImage.mapToItem(window.contentItem, targetImage.width, targetImage.height)
+            var finalFlowY = Math.max(16, (queueListView.height - queueTrackFlow.height) / 2)
+
+            albumArtTransition.targetImage = targetImage
+            targetImage.opacity = 0
+            albumArtTransitionX.to = targetPoint.x
+            albumArtTransitionY.to = targetPoint.y + finalFlowY - queueTrackFlow.y
+            albumArtTransitionWidth.to = targetEnd.x - targetPoint.x
+            albumArtTransitionHeight.to = targetEnd.y - targetPoint.y
+            albumArtTransitionAnimation.start()
+        })
+    }
+
+    function saveCurrentQueueAsPlaylist(name) {
+        var playlistName = name.trim()
+        var order = QueueManager.playOrder
+        if (!playlistName || order.length === 0) {
+            queueSaveResult = qsTr("Enter a playlist name and add tracks to the queue first.")
+            queueSaveResultDialog.open()
+            return
+        }
+
+        var playlistId = playlistManager.createPlaylist(playlistName)
+        if (playlistId < 0) {
+            queueSaveResult = qsTr("Could not create the playlist.")
+            queueSaveResultDialog.open()
+            return
+        }
+
+        var savedCount = 0
+        for (var i = 0; i < order.length; i++) {
+            var track = order[i]
+            if (track.trackId > 0 &&
+                playlistManager.addTrackToPlaylist(playlistId, track.trackId, Qt.resolvedUrl(track.url), track)) {
+                savedCount++
+            }
+        }
+
+        queueSaveResult = savedCount === order.length
+                          ? qsTr("Saved %1 tracks to '%2'.").arg(savedCount).arg(playlistName)
+                          : qsTr("Saved %1 of %2 tracks. Some queue items could not be added to playlists.")
+                                .arg(savedCount).arg(order.length)
+        queueSaveResultDialog.open()
+    }
+
     width: 800
     height: 600
     visible: !startMinimized
     color: themeBackgroundColor
     visibility: startFullscreen ? Kirigami.ApplicationWindow.FullScreen : (startMinimized ? Kirigami.ApplicationWindow.Minimized : Kirigami.ApplicationWindow.Windowed)
 
-    // === NEW BACKEND MODELS ===
-    QTrackModel {
-        id: trackModel
-        Component.onCompleted: trackModel.setDatabase(libraryDatabase)
+    Item {
+        id: albumArtTransition
+        z: 1000
+        visible: false
+        property string source: ""
+        property Item targetImage: null
+
+        Rectangle {
+            anchors.fill: parent
+            radius: 6
+            color: themeViewBackgroundColor
+            clip: true
+
+            Image {
+                anchors.fill: parent
+                source: albumArtTransition.source
+                sourceSize.width: 512
+                sourceSize.height: 512
+                fillMode: Image.PreserveAspectCrop
+            }
+        }
+
+        ParallelAnimation {
+            id: albumArtTransitionAnimation
+            NumberAnimation {
+                id: albumArtTransitionX
+                target: albumArtTransition
+                property: "x"
+                duration: window.queueVisualizerTransitionDuration
+                easing.type: Easing.InOutCubic
+            }
+            NumberAnimation {
+                id: albumArtTransitionY
+                target: albumArtTransition
+                property: "y"
+                duration: window.queueVisualizerTransitionDuration
+                easing.type: Easing.InOutCubic
+            }
+            NumberAnimation {
+                id: albumArtTransitionWidth
+                target: albumArtTransition
+                property: "width"
+                duration: window.queueVisualizerTransitionDuration
+                easing.type: Easing.InOutCubic
+            }
+            NumberAnimation {
+                id: albumArtTransitionHeight
+                target: albumArtTransition
+                property: "height"
+                duration: window.queueVisualizerTransitionDuration
+                easing.type: Easing.InOutCubic
+            }
+            onFinished: {
+                if (albumArtTransition.targetImage)
+                    albumArtTransition.targetImage.opacity = 1
+                albumArtTransition.targetImage = null
+                albumArtTransition.visible = false
+            }
+        }
     }
 
-    QAlbumModel {
-        id: albumModel
-        Component.onCompleted: albumModel.setDatabase(libraryDatabase)
-    }
-
-    QArtistModel {
-        id: artistModel
-        Component.onCompleted: artistModel.setDatabase(libraryDatabase)
-    }
-
-    QQueueModel {
-        id: qQueueModel
-        Component.onCompleted: qQueueModel.setQueueManager(queueManager)
-    }
-
-    QPlaylistModel {
-        id: qPlaylistModel
-        Component.onCompleted: qPlaylistModel.setDatabase(libraryDatabase)
-    }
-
-    QFileBrowserModel {
-        id: fileBrowserModel
-    }
+    // Models are now exposed as context properties from C++
+    // No need to instantiate them here - they're already created in main.cpp
 
     // === BACKEND CONNECTIONS ===
     Connections {
         target: libraryScanner
-        onScanProgress: {
+        function onScanProgress(current, total, currentFile) {
             scanProgressBar.value = current
-            scanProgressBar.maximumValue = total
+            scanProgressBar.to = total
             scanStatusLabel.text = qsTr("Scanning: %1").arg(currentFile)
         }
-        onScanCompleted: {
+        function onScanCompleted(result) {
             scanProgressBar.visible = false
             scanStatusLabel.text = qsTr("Scan complete: %1 files").arg(result.filesFound)
             artistModel.refresh()
             albumModel.refresh()
             trackModel.refresh()
         }
-        onFileAdded: {
+        function onFileAdded(filePath, track) {
             artistModel.refresh()
             albumModel.refresh()
         }
-        onFileRemoved: {
+        function onFileRemoved(filePath) {
             artistModel.refresh()
             albumModel.refresh()
         }
     }
 
     Connections {
-        target: mediaPlayerManager
-        onStateChanged: {
+        target: MediaPlayerManager
+        function onStateChanged() {
             // Update play/pause button
         }
-        onCurrentMetadataChanged: {
-            nowPlayingTitle.text = mediaPlayerManager.currentMetadata.title || ""
-            nowPlayingArtist.text = mediaPlayerManager.currentMetadata.artist || ""
+        function onCurrentMetadataChanged() {
+            nowPlayingTitle.text = MediaPlayerManager.currentMetadata.title || ""
+            nowPlayingArtist.text = MediaPlayerManager.currentMetadata.artist || ""
         }
-        onErrorOccurred: {
+        function onErrorOccurred(error) {
             console.error("Playback error:", error)
         }
     }
 
     Connections {
-        target: queueManager
-        onQueueChanged: {
-            qQueueModel.onQueueChanged()
+        target: QueueManager
+        function onQueueChanged() {
+            queueModel.onQueueChanged()
         }
-        onCurrentIndexChanged: {
-            qQueueModel.onCurrentIndexChanged()
+        function onCurrentIndexChanged() {
+            queueModel.onCurrentIndexChanged()
+        }
+    }
+
+    // === SETTINGS WINDOW ===
+    SettingsWindow {
+        id: settingsWindow
+        transitionSettings: visualizerView.settings
+    }
+
+    Popup {
+        id: libraryAudioScanOverlay
+        parent: Overlay.overlay
+        x: Math.max(12, (parent.width - width) / 2)
+        y: 12
+        width: Math.max(1, Math.min(420, parent.width - 24))
+        padding: 14
+        modal: false
+        focus: false
+        closePolicy: Popup.NoAutoClose
+        visible: QueueManager.gistScanInProgress && QueueManager.gistScanTotal > 0
+
+        background: Rectangle {
+            radius: 8
+            color: themeViewBackgroundColor
+            border.width: 1
+            border.color: themeHighlightColor
+        }
+
+        contentItem: ColumnLayout {
+            spacing: 6
+
+            Label {
+                Layout.fillWidth: true
+                text: qsTr("Analyzing library audio features")
+                font.bold: true
+                color: themeTextColor
+                wrapMode: Text.Wrap
+            }
+
+            ProgressBar {
+                Layout.fillWidth: true
+                from: 0
+                to: Math.max(1, QueueManager.gistScanTotal)
+                value: QueueManager.gistScanCompleted
+            }
+
+            Label {
+                Layout.fillWidth: true
+                text: qsTr("%1 of %2 tracks scanned")
+                      .arg(QueueManager.gistScanCompleted)
+                      .arg(QueueManager.gistScanTotal)
+                color: themeTextColor
+                wrapMode: Text.Wrap
+            }
+        }
+    }
+
+    Popup {
+        id: rouletteReveal
+        parent: Overlay.overlay
+        anchors.centerIn: Overlay.overlay
+        width: Math.min(360, parent.width - 32)
+        padding: 20
+        modal: false
+        focus: false
+        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+
+        background: Rectangle {
+            radius: 14
+            color: themeViewBackgroundColor
+            border.width: 1
+            border.color: themeHighlightColor
+        }
+
+        contentItem: ColumnLayout {
+            spacing: 10
+
+            Label {
+                Layout.fillWidth: true
+                text: qsTr("THE WHEEL HAS SPOKEN")
+                horizontalAlignment: Text.AlignHCenter
+                font.bold: true
+                color: themeHighlightColor
+                wrapMode: Text.Wrap
+            }
+
+            Rectangle {
+                Layout.alignment: Qt.AlignHCenter
+                Layout.preferredWidth: 180
+                Layout.preferredHeight: 180
+                radius: 8
+                color: themeAlternateBackgroundColor
+                clip: true
+
+                Image {
+                    anchors.fill: parent
+                    source: rouletteAlbumCover
+                    fillMode: Image.PreserveAspectCrop
+                    asynchronous: true
+                    visible: rouletteAlbumCover.length > 0
+                }
+
+                Label {
+                    anchors.centerIn: parent
+                    text: "♫"
+                    font.pixelSize: 64
+                    color: themeTextColor
+                    visible: rouletteAlbumCover.length === 0
+                }
+            }
+
+            Label {
+                Layout.fillWidth: true
+                text: rouletteAlbumName
+                horizontalAlignment: Text.AlignHCenter
+                font.pixelSize: 20
+                font.bold: true
+                color: themeTextColor
+                wrapMode: Text.Wrap
+            }
+
+            Label {
+                Layout.fillWidth: true
+                text: rouletteAlbumArtist || qsTr("Unknown artist")
+                horizontalAlignment: Text.AlignHCenter
+                color: themeTextColor
+                wrapMode: Text.Wrap
+            }
+
+            RowLayout {
+                Layout.alignment: Qt.AlignHCenter
+                spacing: 8
+
+                Button {
+                    text: qsTr("Spin again")
+                    icon.name: "media-playlist-shuffle"
+                    onClicked: window.spinAlbumRoulette()
+                }
+
+                Button {
+                    text: qsTr("Play album")
+                    icon.name: "media-playback-start"
+                    visible: rouletteHasAlbum
+                    highlighted: true
+                    onClicked: window.playRouletteAlbum()
+                }
+            }
         }
     }
 
@@ -124,11 +485,14 @@ Kirigami.ApplicationWindow {
         id: removePlaylistDialog
         property string playlistName
         title: qsTr("Remove Playlist")
+        width: Math.min(500, window.width - 40)
         standardButtons: Dialog.Ok | Dialog.Cancel
         modal: true
         onAccepted: playlistManager.deletePlaylist(playlistName)
         Label {
             text: qsTr("Are you sure you want to remove the playlist '%1'?").arg(removePlaylistDialog.playlistName)
+            wrapMode: Text.WrapAtWordBoundaryOrAnywhere
+            Layout.fillWidth: true
         }
     }
 
@@ -137,121 +501,23 @@ Kirigami.ApplicationWindow {
         title: qsTr("Save Queue as Playlist")
         standardButtons: Dialog.Save | Dialog.Cancel
         modal: true
-        onAccepted: {
-            playlistManager.createPlaylist(playlistNameField.text)
-            // Add current queue tracks to playlist
-            var tracks = []
-            for (var i = 0; i < qQueueModel.count; i++) {
-                var item = qQueueModel.get(i)
-                tracks.push(item)
-            }
-        }
+        onAccepted: saveCurrentQueueAsPlaylist(savePlaylistNameField.text)
         ColumnLayout {
             Label { text: qsTr("Playlist Name:") }
-            TextField { id: playlistNameField }
+            TextField { id: savePlaylistNameField }
         }
     }
 
     Dialog {
-        id: lbPlaylistDialog
-        title: qsTr("Save Queue to ListenBrainz")
-        standardButtons: Dialog.Ok | Dialog.Cancel
+        id: queueSaveResultDialog
+        title: qsTr("Save Queue")
+        width: Math.min(500, window.width - 40)
+        standardButtons: Dialog.Ok
         modal: true
-        onAccepted: {
-            var tracks = []
-            for (var i = 0; i < qQueueModel.count; i++) {
-                var item = qQueueModel.get(i)
-                tracks.push({
-                    "title": item.title,
-                    "artist": item.artist,
-                    "album": item.album
-                })
-            }
-        }
-        ColumnLayout {
-            Label { text: qsTr("Playlist Name:") }
-            TextField { id: lbPlaylistNameField }
-        }
-    }
-
-    // ListenBrainz playlists
-    ListModel { id: lbPlaylistsModel }
-    Connections {
-        target: statistics
-        function onPlaylistsLoaded(playlists) {
-            lbPlaylistsModel.clear()
-            for (var i = 0; i < playlists.length; i++) lbPlaylistsModel.append(playlists[i])
-        }
-    }
-
-    Dialog {
-        id: lbPlaylistsViewDialog
-        title: qsTr("ListenBrainz Playlists")
-        anchors.centerIn: parent
-        width: Math.min(500, parent.width - 40)
-        height: Math.min(400, parent.height - 40)
-        modal: true
-        standardButtons: Dialog.Close
-        ListView {
-            id: lbPlaylistsListView
-            anchors.fill: parent
-            model: lbPlaylistsModel
-            delegate: Rectangle {
-                width: ListView.view.width
-                height: 60
-                color: index % 2 === 0 ? themeViewBackgroundColor : themeAlternateBackgroundColor
-                Column {
-                    anchors.centerIn: parent
-                    Text { text: model.name; font.bold: true; color: themeTextColor }
-                    Text { text: model.creator + " - " + model.track_count + " tracks"; font.pixelSize: 12; color: themeTextColor }
-                }
-                MouseArea {
-                    anchors.fill: parent
-                    onClicked: Qt.openUrlExternally(model.url)
-                }
-            }
-        }
-    }
-
-    // JSPF Playlist dialog
-    Dialog {
-        id: jspfPlaylistDialog
-        property string currentIdentifier: ""
-        title: qsTr("JSPF Playlist")
-        anchors.centerIn: parent
-        width: Math.min(600, parent.width - 40)
-        height: Math.min(500, parent.height - 40)
-        modal: true
-        standardButtons: Dialog.Close
-        ColumnLayout {
-            anchors.fill: parent
-            spacing: 10
-            RowLayout {
-                Layout.fillWidth: true
-                Label { id: jspfPlaylistTitle; text: qsTr("Playlist"); font.bold: true; font.pixelSize: 16; color: themeTextColor; Layout.fillWidth: true }
-                Button { text: qsTr("Save to Cache"); onClicked: mpdClient.saveJspfPlaylistToCache(jspfPlaylistDialog.currentIdentifier) }
-            }
-            Label { id: jspfPlaylistCreator; text: qsTr("by Unknown"); color: themeTextColor; font.pixelSize: 12 }
-            ListView {
-                id: jspfTrackListView
-                Layout.fillWidth: true
-                Layout.fillHeight: true
-                model: mpdClient.playlistTrackModel
-                delegate: Rectangle {
-                    width: ListView.view.width
-                    height: 40
-                    color: index % 2 === 0 ? themeViewBackgroundColor : themeAlternateBackgroundColor
-                    RowLayout {
-                        anchors.fill: parent
-                        anchors.margins: 10
-                        spacing: 10
-                        Text { text: model.title; color: themeTextColor; font.pixelSize: 14; Layout.fillWidth: true; elide: Text.ElideRight }
-                        Text { text: model.creator; color: themeTextColor; font.pixelSize: 12; Layout.preferredWidth: 100; elide: Text.ElideRight }
-                        Text { text: model.duration; color: themeTextColor; font.pixelSize: 12 }
-                    }
-                }
-                ScrollBar.vertical: ScrollBar {}
-            }
+        Label {
+            text: queueSaveResult
+            Layout.fillWidth: true
+            wrapMode: Text.WrapAtWordBoundaryOrAnywhere
         }
     }
 
@@ -263,7 +529,8 @@ Kirigami.ApplicationWindow {
         anchors.right: parent.right
         height: 3
         visible: false
-        indeterminate: true
+        from: 0
+        to: 100
     }
     Label {
         id: scanStatusLabel
@@ -281,9 +548,7 @@ Kirigami.ApplicationWindow {
         actions: [
             Kirigami.Action { icon.name: "view-refresh"; text: qsTr("Refresh Library"); onTriggered: libraryScanner.rescanAll() },
             Kirigami.Action { icon.name: "document-open-folder"; text: qsTr("Library"); onTriggered: coverFlow.state = "libraryView" },
-            Kirigami.Action { icon.name: "view-media-playlist"; text: qsTr("Queue"); onTriggered: coverFlow.state = "queueView" },
-            Kirigami.Action { icon.name: "playlist-editor"; text: qsTr("Playlists"); onTriggered: coverFlow.state = "playlistsView" },
-            Kirigami.Action { icon.name: "applications-multimedia"; text: qsTr("Visualizer"); onTriggered: coverFlow.state = "visualizerView" },
+            Kirigami.Action { icon.name: "media-optical-audio"; text: qsTr("Album Roulette"); onTriggered: spinAlbumRoulette() },
             Kirigami.Action { icon.name: "view-statistics"; text: qsTr("Wrapped"); onTriggered: coverFlow.state = "wrappedView" },
             Kirigami.Action { icon.name: "configure"; text: qsTr("Settings"); onTriggered: settingsWindow.show() }
         ]
@@ -297,15 +562,44 @@ Kirigami.ApplicationWindow {
         }
 
         title: qsTr("Quester")
-        Component.onCompleted: {
-            // Start library scan
-            libraryScanner.scanDirectories(settings.value("library/watchDirectories", [defaultMusicDir]))
-        }
         actions: [
-            Kirigami.Action { text: qsTr("Flow View"); icon.name: "view-coverflow"; visible: coverFlow.state === "libraryView"; checked: coverFlow.viewMode === "flow"; onTriggered: coverFlow.viewMode = "flow" },
+            Kirigami.Action { text: qsTr("Tracks View"); icon.name: "view-media-track"; visible: coverFlow.state === "libraryView"; checked: coverFlow.viewMode === "tracks"; onTriggered: coverFlow.viewMode = "tracks" },
             Kirigami.Action { text: qsTr("Grid View"); icon.name: "view-list-icons"; visible: coverFlow.state === "libraryView"; checked: coverFlow.viewMode === "grid"; onTriggered: coverFlow.viewMode = "grid" },
             Kirigami.Action { text: qsTr("Artists View"); icon.name: "view-media-artist"; visible: coverFlow.state === "libraryView"; checked: coverFlow.viewMode === "artists"; onTriggered: coverFlow.viewMode = "artists" },
-            Kirigami.Action { text: qsTr("File Browser"); icon.name: "folder"; visible: coverFlow.state === "libraryView"; checked: coverFlow.viewMode === "browser"; onTriggered: coverFlow.viewMode = "browser" }
+            Kirigami.Action {
+                text: qsTr("Filter")
+                icon.name: "edit-find"
+                visible: coverFlow.state === "libraryView"
+                displayComponent: Kirigami.SearchField {
+                    id: libraryFilterField
+                    Layout.preferredWidth: 220
+                    placeholderText: qsTr("Filter current view…")
+                    text: coverFlow.libraryFilter
+                    onTextChanged: {
+                        if (text !== coverFlow.libraryFilter)
+                            coverFlow.libraryFilter = text
+                        filterDebounce.restart()
+                    }
+                    Timer {
+                        id: filterDebounce
+                        interval: 300
+                        onTriggered: coverFlow.refreshLibraryModeData()
+                    }
+                }
+            },
+            Kirigami.Action {
+                text: qsTr("Playlists")
+                icon.name: "playlist-editor"
+                visible: coverFlow.state === "queueView" || coverFlow.state === "visualizerView"
+                onTriggered: coverFlow.openPlaylists()
+            },
+            Kirigami.Action {
+                text: qsTr("Back")
+                icon.name: "go-previous"
+                visible: coverFlow.state === "playlistsView"
+                onTriggered: coverFlow.state = coverFlow.playlistReturnView
+            },
+
         ]
 
         footer: Item {
@@ -317,6 +611,9 @@ Kirigami.ApplicationWindow {
                 id: standardControls
                 anchors.fill: parent
                 visible: coverFlow.state !== "visualizerView"
+                         && coverFlow.state !== "queueView"
+                         && coverFlow.state !== "playlistsView"
+                         && coverFlow.state !== "libraryView"
 
                 Rectangle {
                     anchors.fill: parent
@@ -332,8 +629,8 @@ Kirigami.ApplicationWindow {
                     anchors.rightMargin: 20
                     hoverEnabled: true
                     from: 0
-                    to: mediaPlayerManager.duration > 0 ? mediaPlayerManager.duration : 1
-                    onMoved: mediaPlayerManager.seek(value)
+                    to: MediaPlayerManager.duration > 0 ? MediaPlayerManager.duration : 1
+                    onMoved: MediaPlayerManager.seek(value)
 
                     Rectangle {
                         parent: progressBar.background
@@ -345,7 +642,7 @@ Kirigami.ApplicationWindow {
 
                     Binding on value {
                         when: !progressBar.pressed
-                        value: mediaPlayerManager.position
+                        value: MediaPlayerManager.position
                     }
 
                     background: Rectangle {
@@ -381,30 +678,83 @@ Kirigami.ApplicationWindow {
                     anchors.rightMargin: 20
                     spacing: 20
 
-                    Rectangle {
-                        Layout.preferredHeight: 64
-                        Layout.preferredWidth: 64
-                        color: themeViewBackgroundColor
-                        visible: coverFlow.state === "libraryView"
-                        radius: 4
-                        clip: true
-                        Image { anchors.fill: parent; source: coverFlow.currentAlbumArt; fillMode: Image.PreserveAspectCrop }
-                    }
-
-                    ColumnLayout {
+                    Item {
                         Layout.fillWidth: true
-                        spacing: 2
-                        Text { text: nowPlayingTitle; font.pixelSize: 18 * fontScale; font.bold: true; color: themeTextColor; Layout.fillWidth: true; elide: Text.ElideRight }
-                        Text { text: nowPlayingArtist; font.pixelSize: 14 * fontScale; color: themeTextColor; Layout.fillWidth: true; elide: Text.ElideRight }
+                        Layout.fillHeight: true
+
+                        Rectangle {
+                            id: footerAlbumArt
+                            width: 64
+                            height: 64
+                            anchors.left: parent.left
+                            anchors.verticalCenter: parent.verticalCenter
+                            color: themeViewBackgroundColor
+                            visible: coverFlow.state === "libraryView"
+                            radius: 4
+                            clip: true
+                            Image {
+                                anchors.fill: parent
+                                source: coverFlow.currentAlbumArt
+                                fillMode: Image.PreserveAspectCrop
+                            }
+                        }
+
+                        ColumnLayout {
+                            anchors.left: footerAlbumArt.visible ? footerAlbumArt.right + 12 : parent.left
+                            anchors.right: parent.right
+                            anchors.verticalCenter: parent.verticalCenter
+                            spacing: 2
+
+                            Text {
+                                text: MediaPlayerManager.currentMetadata.title || nowPlayingTitle
+                                font.pixelSize: 18 * fontScale
+                                font.bold: true
+                                color: themeTextColor
+                                Layout.fillWidth: true
+                                wrapMode: Text.WrapAtWordBoundaryOrAnywhere
+                                maximumLineCount: 2
+                                elide: Text.ElideRight
+                            }
+                            Text {
+                                text: {
+                                    var meta = MediaPlayerManager.currentMetadata
+                                    var line = meta.artist || nowPlayingArtist || ""
+                                    if (meta.album) line += (line ? " — " : "") + meta.album
+                                    return line
+                                }
+                                font.pixelSize: 14 * fontScale
+                                color: themeTextColor
+                                Layout.fillWidth: true
+                                wrapMode: Text.WrapAtWordBoundaryOrAnywhere
+                                maximumLineCount: 2
+                                elide: Text.ElideRight
+                            }
+                        }
+
+                        MouseArea {
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: window.toggleQueueVisualizer()
+                        }
                     }
 
                     RowLayout { spacing: 15
-                        Button { icon.name: "media-playlist-shuffle"; icon.color: queueManager.shuffle ? themeHighlightColor : themeTextColor; flat: true; onClicked: queueManager.setShuffle(!queueManager.shuffle); ToolTip.visible: hovered; ToolTip.text: qsTr("Shuffle") }
-                        Button { icon.name: "media-skip-backward"; icon.width: 22 * fontScale; icon.height: 22 * fontScale; icon.color: themeTextColor; onClicked: mediaPlayerManager.previous(); flat: true; ToolTip.visible: hovered; ToolTip.text: qsTr("Previous") }
-                        Button { icon.name: mediaPlayerManager.state === 1 ? "media-playback-pause" : "media-playback-start"; icon.width: 24 * fontScale; icon.height: 24 * fontScale; icon.color: themeTextColor; onClicked: mediaPlayerManager.state === 1 ? mediaPlayerManager.pause() : mediaPlayerManager.play(); flat: false; ToolTip.visible: hovered; ToolTip.text: qsTr("Play/Pause") }
-                        Button { icon.name: "media-skip-forward"; icon.width: 22 * fontScale; icon.height: 22 * fontScale; icon.color: themeTextColor; onClicked: mediaPlayerManager.next(); flat: true; ToolTip.visible: hovered; ToolTip.text: qsTr("Next") }
                         Button {
-                            property int mode: queueManager.loopMode
+                            icon.name: QueueManager.shuffle ? "media-playlist-shuffle" : "media-playlist-normal"
+                            icon.color: QueueManager.shuffle ? themeHighlightColor : themeTextColor
+                            text: QueueManager.shuffle ? qsTr("Shuffle: Enabled") : qsTr("Shuffle: Disabled")
+                            highlighted: QueueManager.shuffle
+                            flat: !QueueManager.shuffle
+                            onClicked: QueueManager.setShuffle(!QueueManager.shuffle)
+                            ToolTip.visible: hovered
+                            ToolTip.text: qsTr("Toggle shuffle")
+                        }
+                        Button { icon.name: "media-skip-backward"; icon.width: 22 * fontScale; icon.height: 22 * fontScale; icon.color: themeTextColor; onClicked: MediaPlayerManager.previous(); flat: true; ToolTip.visible: hovered; ToolTip.text: qsTr("Previous") }
+                        Button { icon.name: MediaPlayerManager.state === MediaPlayerManager.Playing ? "media-playback-pause" : "media-playback-start"; icon.width: 24 * fontScale; icon.height: 24 * fontScale; icon.color: themeTextColor; onClicked: MediaPlayerManager.state === MediaPlayerManager.Playing ? MediaPlayerManager.pause() : MediaPlayerManager.play(); flat: false; ToolTip.visible: hovered; ToolTip.text: qsTr("Play/Pause") }
+                        Button { icon.name: "media-skip-forward"; icon.width: 22 * fontScale; icon.height: 22 * fontScale; icon.color: themeTextColor; onClicked: MediaPlayerManager.next(); flat: true; ToolTip.visible: hovered; ToolTip.text: qsTr("Next") }
+                        Button {
+                            property int mode: QueueManager.loopMode
                             icon.name: mode === 1 ? "media-playlist-repeat" : (mode === 2 ? "media-playlist-repeat-song" : "media-playlist-repeat")
                             icon.color: mode === 0 ? themeTextColor : themeHighlightColor
                             icon.width: 20 * fontScale
@@ -412,9 +762,9 @@ Kirigami.ApplicationWindow {
                             opacity: mode === 0 ? 0.6 : 1
                             flat: true
                             onClicked: {
-                                if (mode === 0) queueManager.setLoopMode(1)
-                                else if (mode === 1) queueManager.setLoopMode(2)
-                                else queueManager.setLoopMode(0)
+                                if (mode === 0) QueueManager.setLoopMode(1)
+                                else if (mode === 1) QueueManager.setLoopMode(2)
+                                else QueueManager.setLoopMode(0)
                             }
                             ToolTip.visible: hovered
                             ToolTip.text: mode === 0 ? qsTr("Repeat: Off") : (mode === 1 ? qsTr("Repeat: All") : qsTr("Repeat: One"))
@@ -427,42 +777,238 @@ Kirigami.ApplicationWindow {
                 id: visualizerControls
                 anchors.fill: parent
                 visible: coverFlow.state === "visualizerView"
+                         || coverFlow.state === "queueView"
+                         || coverFlow.state === "playlistsView"
+                         || coverFlow.state === "libraryView"
 
                 Rectangle { anchors.fill: parent; color: themeBackgroundColor }
 
-                ColumnLayout {
+                Slider {
+                    id: unifiedProgressBar
                     anchors.left: parent.left
-                    anchors.verticalCenter: parent.verticalCenter
+                    anchors.right: parent.right
+                    anchors.top: parent.top
                     anchors.leftMargin: 20
-                    spacing: 2
-                    Text { text: nowPlayingTitle; font.pixelSize: 16 * fontScale; font.bold: true; color: themeTextColor; Layout.maximumWidth: 300; elide: Text.ElideRight }
-                    Text { text: nowPlayingArtist; font.pixelSize: 12 * fontScale; color: themeTextColor; Layout.maximumWidth: 300; elide: Text.ElideRight }
-                }
+                    anchors.rightMargin: 20
+                    hoverEnabled: true
+                    from: 0
+                    to: MediaPlayerManager.duration > 0 ? MediaPlayerManager.duration : 1
+                    onMoved: MediaPlayerManager.seek(value)
 
-                RowLayout {
-                    anchors.centerIn: parent
-                    spacing: 30
-                    Button { icon.name: "media-skip-backward"; icon.width: 32 * fontScale; icon.height: 32 * fontScale; icon.color: themeTextColor; onClicked: mediaPlayerManager.previous(); ToolTip.visible: hovered; ToolTip.text: qsTr("Previous") }
-                    Button { icon.name: mediaPlayerManager.state === 1 ? "media-playback-pause" : "media-playback-start"; icon.width: 48 * fontScale; icon.height: 48 * fontScale; icon.color: themeTextColor; onClicked: mediaPlayerManager.state === 1 ? mediaPlayerManager.pause() : mediaPlayerManager.play(); ToolTip.visible: hovered; ToolTip.text: qsTr("Play/Pause") }
-                    Button { icon.name: "media-skip-forward"; icon.width: 32 * fontScale; icon.height: 32 * fontScale; icon.color: themeTextColor; onClicked: mediaPlayerManager.next(); ToolTip.visible: hovered; ToolTip.text: qsTr("Next") }
+                    Rectangle {
+                        parent: unifiedProgressBar.background
+                        width: unifiedProgressBar.visualPosition * parent.width
+                        height: parent.height
+                        radius: 3
+                        color: themeHighlightColor
+                    }
+
+                    Binding on value {
+                        when: !unifiedProgressBar.pressed
+                        value: MediaPlayerManager.position
+                    }
+
+                    background: Rectangle {
+                        x: unifiedProgressBar.leftPadding
+                        y: unifiedProgressBar.topPadding + unifiedProgressBar.availableHeight / 2 - height / 2
+                        implicitWidth: 200
+                        implicitHeight: 6
+                        width: unifiedProgressBar.availableWidth
+                        height: implicitHeight
+                        color: Qt.rgba(themeTextColor.r, themeTextColor.g, themeTextColor.b, 0.2)
+                        radius: 3
+                    }
+
+                    handle: Rectangle {
+                        x: unifiedProgressBar.leftPadding + unifiedProgressBar.visualPosition * (unifiedProgressBar.availableWidth - width)
+                        y: unifiedProgressBar.topPadding + unifiedProgressBar.availableHeight / 2 - height / 2
+                        implicitWidth: 16
+                        implicitHeight: 16
+                        radius: 8
+                        color: themeHighlightColor
+                        border.color: Qt.rgba(themeTextColor.r, themeTextColor.g, themeTextColor.b, 0.2)
+                        border.width: 1
+                        visible: unifiedProgressBar.pressed || unifiedProgressBar.hovered
+                    }
                 }
 
                 Button {
-                    anchors.right: parent.right
-                    anchors.verticalCenter: parent.verticalCenter
-                    anchors.rightMargin: 20
+                    anchors.left: parent.left
+                    anchors.leftMargin: 20
+                    anchors.top: unifiedProgressBar.bottom
+                    anchors.bottom: parent.bottom
+                    visible: coverFlow.state !== "libraryView"
                     text: qsTr("Back")
                     icon.name: "go-previous"
                     icon.color: themeTextColor
                     onClicked: coverFlow.state = "libraryView"
+                    ToolTip.visible: hovered
+                    ToolTip.text: qsTr("Return to library")
+                }
+
+                Rectangle {
+                    id: libraryAlbumArt
+                    width: 64
+                    height: 64
+                    anchors.left: parent.left
+                    anchors.leftMargin: 20
+                    anchors.top: unifiedProgressBar.bottom
+                    anchors.topMargin: 4
+                    visible: coverFlow.state === "libraryView"
+                    color: themeViewBackgroundColor
+                    radius: 4
+                    clip: true
+                    Image {
+                        anchors.fill: parent
+                        source: coverFlow.currentAlbumArt
+                        fillMode: Image.PreserveAspectCrop
+                    }
+                    TapHandler {
+                        onTapped: window.animateAlbumArtIntoFlow(libraryAlbumArt)
+                    }
+                }
+
+                RowLayout {
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    anchors.top: unifiedProgressBar.bottom
+                    anchors.bottom: parent.bottom
+                    spacing: 12
+
+                    Button {
+                        icon.name: QueueManager.shuffle ? "media-playlist-shuffle" : "media-playlist-normal"
+                        icon.width: 26 * fontScale
+                        icon.height: 26 * fontScale
+                        icon.color: QueueManager.shuffle ? themeHighlightColor : themeTextColor
+                        flat: true
+                        onClicked: QueueManager.setShuffle(!QueueManager.shuffle)
+                        ToolTip.visible: hovered
+                        ToolTip.text: QueueManager.shuffle ? qsTr("Disable shuffle") : qsTr("Enable shuffle")
+                    }
+                    Button {
+                        icon.name: "media-skip-backward"
+                        icon.width: 32 * fontScale
+                        icon.height: 32 * fontScale
+                        icon.color: themeTextColor
+                        onClicked: MediaPlayerManager.previous()
+                        ToolTip.visible: hovered
+                        ToolTip.text: qsTr("Previous")
+                    }
+                    Button {
+                        icon.name: MediaPlayerManager.state === MediaPlayerManager.Playing
+                                   ? "media-playback-pause" : "media-playback-start"
+                        icon.width: 48 * fontScale
+                        icon.height: 48 * fontScale
+                        icon.color: themeTextColor
+                        onClicked: MediaPlayerManager.state === MediaPlayerManager.Playing
+                                   ? MediaPlayerManager.pause() : MediaPlayerManager.play()
+                        ToolTip.visible: hovered
+                        ToolTip.text: qsTr("Play/Pause")
+                    }
+                    Button {
+                        icon.name: "media-skip-forward"
+                        icon.width: 32 * fontScale
+                        icon.height: 32 * fontScale
+                        icon.color: themeTextColor
+                        onClicked: MediaPlayerManager.next()
+                        ToolTip.visible: hovered
+                        ToolTip.text: qsTr("Next")
+                    }
+                    Button {
+                        property int mode: QueueManager.loopMode
+                        icon.name: mode === 2 ? "media-playlist-repeat-song" : "media-playlist-repeat"
+                        icon.width: 26 * fontScale
+                        icon.height: 26 * fontScale
+                        icon.color: mode === 0 ? themeTextColor : themeHighlightColor
+                        opacity: mode === 0 ? 0.6 : 1
+                        flat: true
+                        onClicked: {
+                            if (mode === 0) QueueManager.setLoopMode(1)
+                            else if (mode === 1) QueueManager.setLoopMode(2)
+                            else QueueManager.setLoopMode(0)
+                        }
+                        ToolTip.visible: hovered
+                        ToolTip.text: mode === 0 ? qsTr("Repeat: Off")
+                                                  : (mode === 1 ? qsTr("Repeat: All") : qsTr("Repeat: One"))
+                    }
+                }
+
+                ColumnLayout {
+                    anchors.right: parent.right
+                    anchors.rightMargin: 20
+                    anchors.top: unifiedProgressBar.bottom
+                    anchors.bottom: parent.bottom
+                    width: Math.min(200, parent.width * 0.25)
+                    spacing: 2
+                    Text {
+                        text: MediaPlayerManager.currentMetadata.title || nowPlayingTitle
+                        font.pixelSize: 16 * fontScale
+                        font.bold: true
+                        color: themeTextColor
+                        Layout.fillWidth: true
+                        wrapMode: Text.WrapAtWordBoundaryOrAnywhere
+                        maximumLineCount: 2
+                        elide: Text.ElideRight
+                        horizontalAlignment: Text.AlignRight
+                    }
+                    Text {
+                        text: MediaPlayerManager.currentMetadata.artist || nowPlayingArtist
+                        font.pixelSize: 12 * fontScale
+                        color: themeTextColor
+                        Layout.fillWidth: true
+                        wrapMode: Text.WrapAtWordBoundaryOrAnywhere
+                        maximumLineCount: 2
+                        elide: Text.ElideRight
+                        horizontalAlignment: Text.AlignRight
+                    }
+                    TapHandler {
+                        enabled: coverFlow.state === "libraryView"
+                                 || coverFlow.state === "queueView"
+                                 || coverFlow.state === "visualizerView"
+                        onTapped: window.toggleQueueVisualizer()
+                    }
                 }
             }
         }
 
         Item {
             id: coverFlow
-            property string viewMode: "flow"
-            property string currentAlbumArt: ""
+            objectName: "coverFlow"
+            property string viewMode: startViewMode === "flow" ? "tracks" : (startViewMode || "tracks")
+            property string playlistReturnView: "libraryView"
+            // Text of the "Filter current view" field (owned here so
+            // refreshLibraryModeData can always read it)
+            property string libraryFilter: ""
+            // Cover of the now-playing track; consumed by the footer thumbnail
+            // and the visualizer backdrop. Updates via currentMetadataChanged.
+            property string currentAlbumArt: {
+                var meta = MediaPlayerManager.currentMetadata
+                return (meta && meta.coverArtPath) ? meta.coverArtPath : ""
+            }
+
+            function openPlaylists() {
+                playlistReturnView = state
+                state = "playlistsView"
+            }
+
+            // Refresh the data backing the current library mode
+            function refreshLibraryModeData() {
+                const f = libraryFilter
+                if (viewMode === "artists") {
+                    artistModel.setSearchQuery(f)
+                    albumModel.setSearchQuery("")
+                    albumModel.setArtistFilter("")
+                } else if (viewMode === "tracks") {
+                    trackModel.setSearchQuery(f)
+                    albumModel.setSearchQuery("")
+                    albumModel.setArtistFilter("")
+                    artistModel.setSearchQuery("")
+                } else {
+                    // Keeps any artist drilldown filter set by the artists view
+                    // (set right after the viewMode change) combined with f
+                    albumModel.setSearchQuery(f)
+                    artistModel.setSearchQuery("")
+                }
+            }
 
             anchors.fill: parent
             state: {
@@ -475,189 +1021,158 @@ Kirigami.ApplicationWindow {
             states: [
                 State {
                     name: "libraryView"
-                    PropertyChanges { target: pathView; opacity: 1 }
-                    PropertyChanges { target: pathViewScale; xScale: 1; yScale: 1 }
                     PropertyChanges { target: visualizerView; opacity: 0; visible: false }
-                    PropertyChanges { target: gradientRect; opacity: 1 }
                     PropertyChanges { target: wrappedView; visible: false }
                     PropertyChanges { target: queueListView; opacity: 0; visible: false }
                     PropertyChanges { target: playlistListView; opacity: 0; visible: false }
-                    PropertyChanges { target: artistGridView; opacity: 0; visible: false }
-                    PropertyChanges { target: albumGridView; opacity: 0; visible: false }
-                    PropertyChanges { target: fileBrowserView; opacity: 0; visible: false }
                 },
                 State {
                     name: "visualizerView"
-                    PropertyChanges { target: pathView; opacity: 0 }
-                    PropertyChanges { target: pathViewScale; xScale: 5; yScale: 5 }
                     PropertyChanges { target: visualizerView; opacity: 1; visible: true }
-                    PropertyChanges { target: gradientRect; opacity: 0 }
                     PropertyChanges { target: wrappedView; visible: false }
-                    PropertyChanges { target: queueListView; opacity: 0; visible: false }
+                    PropertyChanges { target: queueListView; opacity: 1; visible: true }
                     PropertyChanges { target: playlistListView; opacity: 0; visible: false }
-                    PropertyChanges { target: artistGridView; opacity: 0; visible: false }
-                    PropertyChanges { target: albumGridView; opacity: 0; visible: false }
-                    PropertyChanges { target: fileBrowserView; opacity: 0; visible: false }
                 },
                 State {
                     name: "queueView"
-                    PropertyChanges { target: pathView; opacity: 0 }
                     PropertyChanges { target: visualizerView; opacity: 1; visible: true }
                     PropertyChanges { target: queueListView; opacity: 1; visible: true }
                     PropertyChanges { target: wrappedView; visible: false }
                     PropertyChanges { target: playlistListView; opacity: 0; visible: false }
-                    PropertyChanges { target: artistGridView; opacity: 0; visible: false }
-                    PropertyChanges { target: albumGridView; opacity: 0; visible: false }
-                    PropertyChanges { target: fileBrowserView; opacity: 0; visible: false }
                 },
                 State {
                     name: "playlistsView"
-                    PropertyChanges { target: pathView; opacity: 0 }
                     PropertyChanges { target: visualizerView; opacity: 1; visible: true }
                     PropertyChanges { target: playlistListView; opacity: 1; visible: true }
                     PropertyChanges { target: wrappedView; visible: false }
                     PropertyChanges { target: queueListView; opacity: 0; visible: false }
-                    PropertyChanges { target: artistGridView; opacity: 0; visible: false }
-                    PropertyChanges { target: albumGridView; opacity: 0; visible: false }
-                    PropertyChanges { target: fileBrowserView; opacity: 0; visible: false }
                 },
                 State {
                     name: "wrappedView"
-                    PropertyChanges { target: pathView; opacity: 0 }
                     PropertyChanges { target: visualizerView; opacity: 1; visible: true }
                     PropertyChanges { target: wrappedView; visible: true }
                     PropertyChanges { target: queueListView; opacity: 0; visible: false }
                     PropertyChanges { target: playlistListView; opacity: 0; visible: false }
-                    PropertyChanges { target: artistGridView; opacity: 0; visible: false }
-                    PropertyChanges { target: albumGridView; opacity: 0; visible: false }
-                    PropertyChanges { target: fileBrowserView; opacity: 0; visible: false }
+                    PropertyChanges { target: albumDetailView; opacity: 0; visible: false }
+                },
+                State {
+                    name: "albumDetailView"
+                    PropertyChanges { target: visualizerView; opacity: 1; visible: true }
+                    PropertyChanges { target: albumDetailView; opacity: 1; visible: true }
+                    PropertyChanges { target: queueListView; opacity: 0; visible: false }
+                    PropertyChanges { target: wrappedView; visible: false }
+                    PropertyChanges { target: playlistListView; opacity: 0; visible: false }
                 }
             ]
 
-            // === FLOW VIEW (COVER FLOW) ===
-            PathView {
-                id: pathView
-                visible: coverFlow.viewMode === "flow" && coverFlow.state === "libraryView"
+            // === TRACKS VIEW (full library track list) ===
+            ListView {
+                id: tracksView
                 anchors.top: parent.top
+                anchors.bottom: parent.bottom
                 anchors.left: parent.left
                 anchors.right: parent.right
-                height: 320
+                anchors.margins: Kirigami.Units.mediumSpacing
+                clip: true
                 z: 2
-                model: albumModel
-                pathItemCount: { var c = Math.floor(width / 140); return Math.max(5, c % 2 === 0 ? c + 1 : c); }
-                preferredHighlightBegin: 0.5
-                preferredHighlightEnd: 0.5
-                highlightRangeMode: PathView.StrictlyEnforceRange
+                visible: coverFlow.state === "libraryView" && coverFlow.viewMode === "tracks"
+                model: trackModel
 
-                transform: Scale {
-                    id: pathViewScale
-                    origin.x: pathView.width / 2
-                    origin.y: pathView.height / 2
-                    xScale: 1
-                    yScale: 1
-                }
-
-                delegate: Item {
-                    width: 200
-                    height: 200
-                    visible: coverFlow.viewMode === "flow"
-                    scale: PathView.iconScale !== undefined ? PathView.iconScale : 1
-                    opacity: PathView.iconOpacity !== undefined ? PathView.iconOpacity : 1
-                    z: PathView.z !== undefined ? PathView.z : 0
-
-                    Rectangle {
-                        id: albumCover
-                        anchors.fill: parent
-                        color: themeViewBackgroundColor
-                        radius: 5
-                        border.width: model.coverArtPath ? 2 : 0
-                        border.color: themeHighlightColor
-                        clip: true
-                        Image {
-                            anchors.fill: parent
-                            anchors.margins: 2
-                            source: model.coverArtPath || ""
-                            fillMode: Image.PreserveAspectCrop
-                        }
-                        Text {
-                            anchors.centerIn: parent
-                            width: parent.width - 10
-                            text: model.name
-                            color: themeTextColor
-                            wrapMode: Text.Wrap
-                            horizontalAlignment: Text.AlignHCenter
-                            visible: !model.coverArtPath
-                        }
-                    }
+                delegate: Rectangle {
+                    width: ListView.view.width
+                    height: Math.max(52, trackTextColumn.implicitHeight + 12)
+                    radius: 4
+                    color: index % 2 === 0 ? themeViewBackgroundColor : themeAlternateBackgroundColor
 
                     MouseArea {
                         anchors.fill: parent
-                        acceptedButtons: Qt.LeftButton | Qt.RightButton
-                        onClicked: function(mouse) {
-                            if (mouse.button === Qt.RightButton) {
-                                contextMenu.popup()
-                            } else {
-                                queueManager.addToQueue(Qt.resolvedUrl("file://" + model.filePath), {
-                                    title: model.name,
-                                    artist: model.artist,
-                                    album: model.name,
-                                    coverArtPath: model.coverArtPath,
-                                    trackId: model.trackId
-                                })
-                                coverFlow.state = "queueView"
+                        onClicked: QueueManager.playNow(Qt.resolvedUrl("file://" + model.filePath), {
+                            title: model.title,
+                            artist: model.artist,
+                            album: model.album,
+                            coverArtPath: model.coverArtPath,
+                            duration: model.duration,
+                            filePath: model.filePath,
+                            trackId: model.trackId
+                        })
+                    }
+
+                    RowLayout {
+                        anchors.fill: parent
+                        anchors.margins: 6
+                        anchors.leftMargin: 10
+                        spacing: 10
+
+                        Rectangle {
+                            Layout.preferredWidth: 40
+                            Layout.preferredHeight: 40
+                            radius: 4
+                            color: themeBackgroundColor
+                            clip: true
+                            Image {
+                                anchors.fill: parent
+                                source: model.coverArtPath || ""
+                                fillMode: Image.PreserveAspectCrop
                             }
                         }
-                        Menu {
-                            id: contextMenu
-                            MenuItem { 
-                                text: qsTr("Play Album"); 
-                                onTriggered: { 
-                                    mediaPlayerManager.setSource(Qt.resolvedUrl("file://" + model.filePath))
-                                    mediaPlayerManager.play() 
-                                } 
+
+                        ColumnLayout {
+                            id: trackTextColumn
+                            Layout.fillWidth: true
+                            spacing: 2
+                            Text {
+                                text: model.title
+                                font.bold: true
+                                color: themeTextColor
+                                Layout.fillWidth: true
+                                wrapMode: Text.WrapAtWordBoundaryOrAnywhere
+                                maximumLineCount: 2
+                                elide: Text.ElideRight
+                                font.pixelSize: 13
                             }
-                            MenuItem { 
-                                text: qsTr("Add to Queue"); 
-                                onTriggered: { 
-                                    queueManager.addToQueue(Qt.resolvedUrl("file://" + model.filePath), { 
-                                        title: model.name, 
-                                        artist: model.artist, 
-                                        album: model.name, 
-                                        coverArtPath: model.coverArtPath, 
-                                        trackId: model.trackId 
-                                    }) 
-                                } 
+                            Text {
+                                text: model.artist + " — " + model.album
+                                font.pixelSize: 11
+                                color: themeTextColor
+                                Layout.fillWidth: true
+                                wrapMode: Text.WrapAtWordBoundaryOrAnywhere
+                                maximumLineCount: 2
+                                elide: Text.ElideRight
                             }
-                            MenuItem { 
-                                text: qsTr("View Artist"); 
-                                onTriggered: { 
-                                    coverFlow.viewMode = "artists"; 
-                                    artistModel.refresh() 
-                                } 
-                            }
+                        }
+
+                        Text {
+                            text: formatDuration(model.duration)
+                            color: themeTextColor
+                            font.pixelSize: 11
+                        }
+
+                        Button {
+                            icon.name: "list-add"
+                            flat: true
+                            ToolTip.visible: hovered
+                            ToolTip.text: qsTr("Add to Queue")
+                            onClicked: QueueManager.addToQueue(Qt.resolvedUrl("file://" + model.filePath), {
+                                title: model.title,
+                                artist: model.artist,
+                                album: model.album,
+                                coverArtPath: model.coverArtPath,
+                                duration: model.duration,
+                                filePath: model.filePath,
+                                trackId: model.trackId
+                            })
                         }
                     }
                 }
 
-                path: Path {
-                    startX: 0; startY: 125
-                    PathAttribute { name: "iconScale"; value: 0.5 }
-                    PathAttribute { name: "iconOpacity"; value: 0.6 }
-                    PathAttribute { name: "z"; value: 0 }
-                    PathLine { x: coverFlow.width * 0.5; y: 125 }
-                    PathAttribute { name: "iconScale"; value: 1.2 }
-                    PathAttribute { name: "iconOpacity"; value: 1 }
-                    PathAttribute { name: "z"; value: 100 }
-                    PathLine { x: coverFlow.width; y: 125 }
-                    PathAttribute { name: "iconScale"; value: 0.5 }
-                    PathAttribute { name: "iconOpacity"; value: 0.6 }
-                    PathAttribute { name: "z"; value: 0 }
-                }
+                ScrollBar.vertical: ScrollBar { }
             }
 
             // === ARTIST GRID VIEW ===
             GridView {
                 id: artistGridView
+                objectName: "artistGridView"
+                z: 2
                 anchors.top: parent.top
                 anchors.bottom: parent.bottom
                 anchors.left: parent.left
@@ -666,7 +1181,7 @@ Kirigami.ApplicationWindow {
                 clip: true
                 visible: coverFlow.state === "libraryView" && coverFlow.viewMode === "artists"
                 cellWidth: 180
-                cellHeight: 220
+                cellHeight: 215
                 model: artistModel
 
                 delegate: Item {
@@ -681,7 +1196,7 @@ Kirigami.ApplicationWindow {
                         Rectangle {
                             id: artistImageContainer
                             height: width
-                            width: parent.width
+                            width: parent.width - 34
                             anchors.top: parent.top
                             anchors.horizontalCenter: parent.horizontalCenter
                             color: themeViewBackgroundColor
@@ -700,6 +1215,8 @@ Kirigami.ApplicationWindow {
                             width: parent.width
                             text: model.name
                             font.bold: true
+                            wrapMode: Text.WrapAtWordBoundaryOrAnywhere
+                            maximumLineCount: 3
                             elide: Text.ElideRight
                             horizontalAlignment: Text.AlignHCenter
                             color: themeTextColor
@@ -707,10 +1224,7 @@ Kirigami.ApplicationWindow {
                     }
                     MouseArea {
                         anchors.fill: parent
-                        onClicked: {
-                            coverFlow.viewMode = "grid"
-                            albumModel.setArtistFilter(model.name)
-                        }
+                        onClicked: openArtistView(model.name)
                     }
                 }
                 ScrollBar.vertical: ScrollBar { }
@@ -719,6 +1233,8 @@ Kirigami.ApplicationWindow {
             // === ALBUM GRID VIEW ===
             GridView {
                 id: albumGridView
+                objectName: "albumGridView"
+                z: 2
                 anchors.top: parent.top
                 anchors.bottom: parent.bottom
                 anchors.left: parent.left
@@ -727,7 +1243,7 @@ Kirigami.ApplicationWindow {
                 clip: true
                 visible: coverFlow.state === "libraryView" && coverFlow.viewMode === "grid"
                 cellWidth: 180
-                cellHeight: 220
+                cellHeight: 215
                 model: albumModel
 
                 delegate: Item {
@@ -742,7 +1258,7 @@ Kirigami.ApplicationWindow {
                         Rectangle {
                             id: artContainer
                             height: width
-                            width: parent.width
+                            width: parent.width - 34
                             anchors.top: parent.top
                             anchors.horizontalCenter: parent.horizontalCenter
                             color: themeViewBackgroundColor
@@ -760,7 +1276,7 @@ Kirigami.ApplicationWindow {
                                 width: parent.width - 10
                                 text: model.name
                                 color: themeTextColor
-                                wrapMode: Text.Wrap
+                                wrapMode: Text.WrapAtWordBoundaryOrAnywhere
                                 horizontalAlignment: Text.AlignHCenter
                                 visible: !model.coverArtPath
                             }
@@ -768,17 +1284,23 @@ Kirigami.ApplicationWindow {
                         Text {
                             y: artContainer.y + artContainer.height + 5
                             width: parent.width
+                            height: 32
                             text: model.name
                             font.bold: true
+                            wrapMode: Text.WrapAtWordBoundaryOrAnywhere
+                            maximumLineCount: 2
                             elide: Text.ElideRight
                             horizontalAlignment: Text.AlignHCenter
                             color: themeTextColor
                         }
                         Text {
-                            y: artContainer.y + artContainer.height + 22
+                            y: artContainer.y + artContainer.height + 38
                             width: parent.width
+                            height: 28
                             text: model.artist
                             font.pixelSize: 12 * fontScale
+                            wrapMode: Text.WrapAtWordBoundaryOrAnywhere
+                            maximumLineCount: 2
                             elide: Text.ElideRight
                             horizontalAlignment: Text.AlignHCenter
                             color: themeTextColor
@@ -786,103 +1308,10 @@ Kirigami.ApplicationWindow {
                     }
                     MouseArea {
                         anchors.fill: parent
-                        onClicked: {
-                            queueManager.addToQueue(Qt.resolvedUrl("file://" + model.filePath), {
-                                title: model.name,
-                                artist: model.artist,
-                                album: model.name,
-                                coverArtPath: model.coverArtPath,
-                                trackId: model.trackId
-                            })
-                            coverFlow.state = "queueView"
-                        }
+                        onClicked: openTrackView(model.name, model.artist, model)
                     }
                 }
                 ScrollBar.vertical: ScrollBar { }
-            }
-
-            // === FILE BROWSER VIEW ===
-            Item {
-                id: fileBrowserView
-                anchors.fill: parent
-                visible: coverFlow.state === "libraryView" && coverFlow.viewMode === "browser"
-
-                Item {
-                    id: browserSearchBar
-                    anchors.top: parent.top
-                    anchors.left: parent.left
-                    anchors.right: parent.right
-                    anchors.topMargin: 8
-                    anchors.leftMargin: 10
-                    anchors.rightMargin: 10
-                    height: 44
-
-                    Rectangle {
-                        anchors.fill: parent
-                        radius: 6
-                        color: themeViewBackgroundColor
-                        border.color: browserSearchField.activeFocus ? themeHighlightColor : Qt.rgba(themeTextColor.r, themeTextColor.g, themeTextColor.b, 0.2)
-                        border.width: 1
-                        RowLayout {
-                            anchors.fill: parent
-                            anchors.leftMargin: 10
-                            anchors.rightMargin: 6
-                            spacing: 6
-                            Text { text: "\u{1F50D}"; font.pixelSize: 16; color: Qt.rgba(themeTextColor.r, themeTextColor.g, themeTextColor.b, 0.5) }
-                            TextField {
-                                id: browserSearchField
-                                Layout.fillWidth: true
-                                placeholderText: qsTr("Search library…")
-                                color: themeTextColor
-                                font.pixelSize: 14 * fontScale
-                                background: Item {}
-                                leftPadding: 0
-                                onTextChanged: {
-                                    searchDebounce.restart()
-                                }
-                            }
-                        }
-                    }
-                    Timer {
-                        id: searchDebounce
-                        interval: 300
-                        onTriggered: trackModel.setSearchQuery(browserSearchField.text)
-                    }
-                }
-
-                TreeView {
-                    id: fileBrowserTree
-                    anchors.top: browserSearchBar.bottom
-                    anchors.topMargin: 10
-                    anchors.bottom: parent.bottom
-                    anchors.left: parent.left
-                    anchors.right: parent.right
-                    anchors.margins: Kirigami.Units.mediumSpacing
-                    clip: true
-                    model: fileBrowserModel
-                    columnWidthProvider: function(column) { return column === 0 ? 300 : 100 }
-                    delegate: ItemDelegate {
-                        width: parent.width
-                        height: 32
-                        text: model.name
-                        highlighted: TreeView.isCurrentItem
-                        onClicked: {
-                            if (model.isDir) {
-                                fileBrowserTree.currentIndex = model.index
-                                fileBrowserTree.expanded = !fileBrowserTree.expanded
-                            } else {
-                                queueManager.addToQueue(model.url, {
-                                    title: model.name,
-                                    artist: "",
-                                    album: "",
-                                    coverArtPath: "",
-                                    trackId: -1
-                                })
-                                coverFlow.state = "queueView"
-                            }
-                        }
-                    }
-                }
             }
 
             // === VISUALIZER VIEW ===
@@ -894,70 +1323,461 @@ Kirigami.ApplicationWindow {
                 onClicked: coverFlow.state = "libraryView"
             }
 
-            Rectangle {
-                id: gradientRect
-                anchors.fill: parent
-                z: 0
-                gradient: Gradient {
-                    GradientStop { position: 0; color: themeBackgroundColor }
-                    GradientStop { position: 1; color: themeViewBackgroundColor }
-                }
-            }
 
-            // === QUEUE VIEW ===
-            ListView {
+            // === QUEUE VIEW (unified with visualizer; cover-flow of tracks) ===
+            Item {
                 id: queueListView
                 anchors.fill: parent
                 z: 2
-                visible: false
-                model: qQueueModel
+                visible: coverFlow.state === "queueView" || coverFlow.state === "visualizerView"
+                clip: true
 
-                delegate: Rectangle {
-                    width: ListView.view.width
-                    height: 60
-                    color: index % 2 === 0 ? themeViewBackgroundColor : themeAlternateBackgroundColor
+                property var tracks: []
+                property int selectedTrackIndex: 0
+                property int preferredTrackQueueIndex: -1
+                property int selectedNextQueueIndex: -1
+                property bool followingPlayback: false
+                property bool rebuildingTracks: false
+                property bool trackSelectionPending: false
 
-                    Rectangle {
-                        anchors.fill: parent
-                        color: model.isCurrent ? themeHighlightColor : "transparent"
-                        opacity: model.isCurrent ? 0.3 : 0
+                function setFlowIndex(index) {
+                    if (queueTrackFlow.currentIndex === index)
+                        return
+                    followingPlayback = true
+                    queueTrackFlow.currentIndex = index
+                    followingPlayback = false
+                }
+
+                function rebuildTracks() {
+                    trackSelectionPending = false
+                    rebuildingTracks = true
+                    tracks = QueueManager.playOrder
+                    selectedNextQueueIndex = QueueManager.nextQueueIndex
+                    if (selectedNextQueueIndex < 0)
+                        preferredTrackQueueIndex = -1
+                    if (selectedTrackIndex >= tracks.length)
+                        selectedTrackIndex = Math.max(0, tracks.length - 1)
+                    followCurrentTrack()
+                    updateQueueTracksModel()
+                    rebuildingTracks = false
+                    console.log("QUEUE-TRACKS rebuilt: tracks =", tracks.length,
+                                "| qQueueModel.count =", qQueueModel.count,
+                                "| first title:", (QueueManager.playOrder.length > 0
+                                                     ? QueueManager.playOrder[0].title : "<none>"),
+                                "| selected track:", selectedTrackIndex,
+                                "| panel rows:", queueTracksModel.count)
+                }
+
+                function trackIndexForQueueIndex(queueIndex) {
+                    for (var i = 0; i < tracks.length; i++) {
+                        if (tracks[i].queueIndex === queueIndex)
+                            return i
                     }
+                    return -1
+                }
 
-                    RowLayout {
-                        anchors.fill: parent
-                        anchors.margins: 10
-                        spacing: 10
-
-                        Rectangle {
-                            Layout.preferredWidth: 48
-                            Layout.preferredHeight: 48
-                            radius: 4
-                            color: themeViewBackgroundColor
-                            clip: true
-                            Image { anchors.fill: parent; source: model.coverArtPath; fillMode: Image.PreserveAspectCrop }
+                function followCurrentTrack() {
+                    if (preferredTrackQueueIndex >= 0) {
+                        var preferredIndex = trackIndexForQueueIndex(preferredTrackQueueIndex)
+                        if (preferredIndex >= 0) {
+                            selectedTrackIndex = preferredIndex
+                            setFlowIndex(preferredIndex)
+                            return
                         }
-
-                        ColumnLayout {
-                            Layout.fillWidth: true
-                            spacing: 2
-                            Text { text: model.title; font.pixelSize: 14; font.bold: true; color: themeTextColor; Layout.fillWidth: true; elide: Text.ElideRight }
-                            Text { text: model.artist; font.pixelSize: 12; color: themeTextColor; Layout.fillWidth: true; elide: Text.ElideRight }
-                        }
-
-                        Text {
-                            text: formatDuration(model.duration)
-                            color: themeTextColor
-                            font.pixelSize: 12
-                        }
+                        preferredTrackQueueIndex = -1
                     }
-
-                    MouseArea {
-                        anchors.fill: parent
-                        onClicked: qQueueModel.playQueueIndex(index)
+                    var position = QueueManager.playOrderPosition
+                    if (position >= 0 && position < tracks.length) {
+                        selectedTrackIndex = position
+                        setFlowIndex(position)
                     }
                 }
 
-                ScrollBar.vertical: ScrollBar { }
+                function selectTrackAsNext(index) {
+                    var track = tracks[index]
+                    if (!track)
+                        return
+                    selectedTrackIndex = index
+                    setFlowIndex(index)
+                    QueueManager.setNextTrack(track.queueIndex)
+                    selectedNextQueueIndex = QueueManager.nextQueueIndex
+                    preferredTrackQueueIndex = selectedNextQueueIndex
+                    updateQueueTracksModel()
+                }
+
+                ListModel { id: queueTracksModel
+                  objectName: "queueTracksModel" }
+
+                function updateQueueTracksModel() {
+                    queueTracksModel.clear()
+                    if (!qQueueModel)
+                        return
+                    for (var i = 0; i < tracks.length; i++) {
+                        var t = tracks[i]
+                        queueTracksModel.append({
+                            playOrderIndex: i,
+                            queueIndex: t.queueIndex,
+                            title: t.title || "",
+                            artist: t.artist || "",
+                            duration: (t.duration !== undefined && t.duration !== null) ? t.duration : 0,
+                            isCurrent: t.queueIndex === QueueManager.currentIndex,
+                            isNext: t.queueIndex === QueueManager.nextQueueIndex &&
+                                    t.queueIndex !== QueueManager.currentIndex,
+                            isSelected: i === selectedTrackIndex
+                        })
+                    }
+                }
+
+                Connections {
+                    target: qQueueModel
+                    function onCountChanged() { queueListView.rebuildTracks() }
+                }
+                Connections {
+                    target: QueueManager
+                    function onPlayOrderChanged() { queueListView.rebuildTracks() }
+                    function onCurrentIndexChanged() {
+                        queueListView.selectedNextQueueIndex = QueueManager.nextQueueIndex
+                        if (queueListView.selectedNextQueueIndex < 0)
+                            queueListView.preferredTrackQueueIndex = -1
+                        queueListView.followCurrentTrack()
+                        queueListView.updateQueueTracksModel()
+                    }
+                    function onNextQueueIndexChanged() {
+                        queueListView.selectedNextQueueIndex = QueueManager.nextQueueIndex
+                        queueListView.preferredTrackQueueIndex = QueueManager.nextQueueIndex
+                        queueListView.followCurrentTrack()
+                        queueListView.updateQueueTracksModel()
+                    }
+                }
+                Component.onCompleted: rebuildTracks()
+
+                // --- Cover flow (one cover per queued track) ---
+                PathView {
+                    id: queueTrackFlow
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    y: coverFlow.state === "visualizerView"
+                       ? Math.max(16, (parent.height - height) / 2) : 16
+                    width: parent.width
+                    height: 230
+                    model: queueListView.tracks.length
+                    clip: false
+                    pathItemCount: { var c = Math.floor(width / 150); return Math.max(5, c % 2 === 0 ? c + 1 : c); }
+                    preferredHighlightBegin: 0.5
+                    preferredHighlightEnd: 0.5
+                    highlightRangeMode: PathView.StrictlyEnforceRange
+                    Behavior on y {
+                        NumberAnimation {
+                            duration: window.queueVisualizerTransitionDuration
+                            easing.type: Easing.InOutCubic
+                        }
+                    }
+                    onCurrentIndexChanged: {
+                        queueListView.selectedTrackIndex = currentIndex
+                        queueListView.updateQueueTracksModel()
+                        if (!queueListView.followingPlayback && !queueListView.rebuildingTracks)
+                            queueListView.trackSelectionPending = true
+                    }
+                    onMovementEnded: {
+                        if (queueListView.trackSelectionPending) {
+                            queueListView.trackSelectionPending = false
+                            queueListView.selectTrackAsNext(currentIndex)
+                        }
+                    }
+
+                    delegate: Item {
+                        property alias coverArtImage: trackCoverArt
+                        width: 170
+                        height: 170
+                        scale: PathView.iconScale !== undefined ? PathView.iconScale : 1
+                        opacity: PathView.iconOpacity !== undefined ? PathView.iconOpacity : 1
+                        z: PathView.z !== undefined ? PathView.z : 0
+
+                        Rectangle {
+                            anchors.fill: parent
+                            anchors.margins: 2
+                            radius: 5
+                            color: Qt.rgba(themeViewBackgroundColor.r, themeViewBackgroundColor.g, themeViewBackgroundColor.b, 0.75)
+                            border.width: queueTrackFlow.currentIndex === index ? 2 : 0
+                            border.color: themeHighlightColor
+                            clip: true
+
+                            Image {
+                                id: trackCoverArt
+                                anchors.fill: parent
+                                anchors.margins: 2
+                                source: (queueListView.tracks[index] && queueListView.tracks[index].coverArtPath) || ""
+                                fillMode: Image.PreserveAspectCrop
+                            }
+                            Text {
+                                anchors.centerIn: parent
+                                width: parent.width - 12
+                                text: (queueListView.tracks[index] &&
+                                       (queueListView.tracks[index].title || queueListView.tracks[index].album)) || ""
+                                color: themeTextColor
+                                wrapMode: Text.WrapAtWordBoundaryOrAnywhere
+                                horizontalAlignment: Text.AlignHCenter
+                                visible: !(queueListView.tracks[index] && queueListView.tracks[index].coverArtPath)
+                            }
+                        }
+
+                        // Queue position badge
+                        Rectangle {
+                            anchors.right: parent.right
+                            anchors.bottom: parent.bottom
+                            anchors.margins: 8
+                            width: Math.max(20, countLabel.implicitWidth + 10)
+                            height: 20
+                            radius: 10
+                            color: Qt.rgba(0, 0, 0, 0.65)
+                            Text {
+                                id: countLabel
+                                anchors.centerIn: parent
+                                text: (index + 1) + ""
+                                color: themeTextColor
+                                font.pixelSize: 11
+                            }
+                        }
+
+                        TapHandler {
+                            onTapped: {
+                                if (queueTrackFlow.currentIndex !== index)
+                                    queueTrackFlow.currentIndex = index
+                                queueListView.trackSelectionPending = false
+                                queueListView.selectTrackAsNext(index)
+                                coverFlow.state = coverFlow.state === "visualizerView"
+                                                 ? "queueView" : "visualizerView"
+                            }
+                        }
+                    }
+
+                    path: Path {
+                        startX: 0; startY: 105
+                        PathAttribute { name: "iconScale"; value: 0.5 }
+                        PathAttribute { name: "iconOpacity"; value: 0.6 }
+                        PathAttribute { name: "z"; value: 0 }
+                        PathLine { x: queueTrackFlow.width * 0.5; y: 105 }
+                        PathAttribute { name: "iconScale"; value: 1.2 }
+                        PathAttribute { name: "iconOpacity"; value: 1 }
+                        PathAttribute { name: "z"; value: 100 }
+                        PathLine { x: queueTrackFlow.width; y: 105 }
+                        PathAttribute { name: "iconScale"; value: 0.5 }
+                        PathAttribute { name: "iconOpacity"; value: 0.6 }
+                        PathAttribute { name: "z"; value: 0 }
+                    }
+                }
+
+                // --- Selected track info + full queue list panel (translucent) ---
+                Rectangle {
+                    id: queueTracksPanel
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    height: 250
+                    y: coverFlow.state === "queueView" ? parent.height - height : parent.height
+                    visible: coverFlow.state === "queueView" || coverFlow.state === "visualizerView"
+                    color: Qt.rgba(themeViewBackgroundColor.r, themeViewBackgroundColor.g, themeViewBackgroundColor.b, 0.55)
+                    Behavior on y {
+                        NumberAnimation {
+                            duration: window.queueVisualizerTransitionDuration
+                            easing.type: Easing.InOutCubic
+                        }
+                    }
+
+                    ColumnLayout {
+                        anchors.fill: parent
+                        anchors.margins: 10
+                        spacing: 6
+
+                        RowLayout {
+                            Layout.fillWidth: true
+
+                            ColumnLayout {
+                                Layout.fillWidth: true
+                                spacing: 2
+
+                                Label {
+                                    Layout.fillWidth: true
+                                    text: qsTr("Track %1 of %2").arg(queueListView.selectedTrackIndex + 1).arg(queueListView.tracks.length)
+                                    font.pixelSize: 11
+                                    color: themeHighlightColor
+                                    visible: queueListView.tracks.length > 0
+                                }
+                                Label {
+                                    Layout.fillWidth: true
+                                    text: {
+                                        var track = queueListView.tracks[queueListView.selectedTrackIndex]
+                                        if (!track) return qsTr("Queue is empty")
+                                        var line = track.title || track.album || qsTr("Untitled track")
+                                        if (track.artist) line += "  ·  " + track.artist
+                                        return line
+                                    }
+                                    font.bold: true
+                                    font.pixelSize: 15
+                                    color: themeTextColor
+                                    wrapMode: Text.WrapAtWordBoundaryOrAnywhere
+                                    maximumLineCount: 2
+                                    elide: Text.ElideRight
+                                }
+                            }
+
+                            Button {
+                                text: qsTr("Save Queue")
+                                icon.name: "document-save"
+                                enabled: QueueManager.count > 0
+                                onClicked: savePlaylistDialog.open()
+                            }
+
+                            Button {
+                                text: qsTr("Clear Queue")
+                                enabled: QueueManager.count > 0
+                                onClicked: QueueManager.clearQueue()
+                            }
+                        }
+
+                        ListView {
+                            id: queueTracksList
+                            Layout.fillWidth: true
+                            Layout.fillHeight: true
+                            clip: true
+                            model: queueTracksModel
+
+                            delegate: Rectangle {
+                                required property int index
+                                width: ListView.view.width
+                                height: Math.max(42, queueTrackText.implicitHeight + 12)
+                                radius: 4
+                                color: model.isCurrent
+                                       ? Qt.rgba(themeHighlightColor.r, themeHighlightColor.g, themeHighlightColor.b, 0.35)
+                                       : (model.isSelected
+                                          ? Qt.rgba(themeHighlightColor.r, themeHighlightColor.g, themeHighlightColor.b, 0.18)
+                                          : Qt.rgba(themeTextColor.r, themeTextColor.g, themeTextColor.b, 0.05))
+
+                                RowLayout {
+                                    anchors.fill: parent
+                                    anchors.leftMargin: 10
+                                    anchors.rightMargin: 10
+                                    spacing: 8
+
+                                    Text {
+                                        text: model.isCurrent ? "\u25B6" : (model.isNext ? qsTr("NEXT") : "")
+                                        color: themeHighlightColor
+                                        font.pixelSize: 11
+                                    }
+                                    ColumnLayout {
+                                        id: queueTrackText
+                                        Layout.fillWidth: true
+                                        spacing: 1
+                                        Text {
+                                            id: queueTrackTitle
+                                            text: model.title
+                                            font.bold: model.isCurrent
+                                            color: model.isCurrent ? themeHighlightColor : themeTextColor
+                                            Layout.fillWidth: true
+                                            wrapMode: Text.WrapAtWordBoundaryOrAnywhere
+                                            maximumLineCount: 2
+                                            elide: Text.ElideRight
+                                            font.pixelSize: 13
+                                        }
+                                        Text {
+                                            text: model.artist
+                                            color: themeTextColor
+                                            font.pixelSize: 11
+                                            Layout.fillWidth: true
+                                            wrapMode: Text.WrapAtWordBoundaryOrAnywhere
+                                            maximumLineCount: 1
+                                            elide: Text.ElideRight
+                                        }
+                                    }
+                                    Text {
+                                        text: formatDuration(model.duration)
+                                        color: themeTextColor
+                                        font.pixelSize: 11
+                                    }
+                                }
+
+                                MouseArea {
+                                    anchors.fill: parent
+                                    onClicked: {
+                                        queueListView.selectedTrackIndex = index
+                                        queueListView.setFlowIndex(index)
+                                        queueListView.trackSelectionPending = false
+                                        QueueManager.playQueueOrderIndex(index)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Item {
+                    id: selectedTrackCoverOverlay
+                    property Item coverDelegate: queueTrackFlow.currentItem
+                    z: 10
+                    visible: coverFlow.state === "queueView" && coverDelegate !== null && queueListView.tracks.length > 0
+                    x: queueTrackFlow.x + (coverDelegate ? coverDelegate.x : 0)
+                    y: queueTrackFlow.y + (coverDelegate ? coverDelegate.y : 0)
+                    width: coverDelegate ? coverDelegate.width : 0
+                    height: coverDelegate ? coverDelegate.height : 0
+                    scale: coverDelegate ? coverDelegate.scale : 1
+                    opacity: coverDelegate ? coverDelegate.opacity : 1
+
+                    Rectangle {
+                        anchors.fill: parent
+                        anchors.margins: 2
+                        radius: 5
+                        color: Qt.rgba(themeViewBackgroundColor.r, themeViewBackgroundColor.g, themeViewBackgroundColor.b, 0.75)
+                        border.width: 2
+                        border.color: themeHighlightColor
+                        clip: true
+
+                        Image {
+                            anchors.fill: parent
+                            anchors.margins: 2
+                            source: (queueListView.tracks[queueTrackFlow.currentIndex] &&
+                                     queueListView.tracks[queueTrackFlow.currentIndex].coverArtPath) || ""
+                            fillMode: Image.PreserveAspectCrop
+                        }
+                        Text {
+                            anchors.centerIn: parent
+                            width: parent.width - 12
+                            text: (queueListView.tracks[queueTrackFlow.currentIndex] &&
+                                   (queueListView.tracks[queueTrackFlow.currentIndex].title ||
+                                    queueListView.tracks[queueTrackFlow.currentIndex].album)) || ""
+                            color: themeTextColor
+                            wrapMode: Text.WrapAtWordBoundaryOrAnywhere
+                            horizontalAlignment: Text.AlignHCenter
+                            visible: !(queueListView.tracks[queueTrackFlow.currentIndex] &&
+                                       queueListView.tracks[queueTrackFlow.currentIndex].coverArtPath)
+                        }
+                    }
+
+                    Rectangle {
+                        anchors.right: parent.right
+                        anchors.bottom: parent.bottom
+                        anchors.margins: 8
+                        width: Math.max(20, overlayTrackPositionLabel.implicitWidth + 10)
+                        height: 20
+                        radius: 10
+                        color: Qt.rgba(0, 0, 0, 0.65)
+                        Text {
+                            id: overlayTrackPositionLabel
+                            anchors.centerIn: parent
+                            text: (queueTrackFlow.currentIndex + 1) + ""
+                            color: themeTextColor
+                            font.pixelSize: 11
+                        }
+                    }
+                }
+
+                Text {
+                    anchors.centerIn: parent
+                    width: parent.width - 40
+                    visible: typeof qQueueModel !== "undefined" && qQueueModel !== null && qQueueModel.count === 0
+                    text: qsTr("Queue is empty — play an album or add tracks")
+                    color: themeTextColor
+                    opacity: 0.6
+                    wrapMode: Text.WrapAtWordBoundaryOrAnywhere
+                    horizontalAlignment: Text.AlignHCenter
+                }
             }
 
             // === PLAYLISTS VIEW ===
@@ -966,6 +1786,11 @@ Kirigami.ApplicationWindow {
                 anchors.fill: parent
                 z: 2
                 visible: false
+
+                Rectangle {
+                    anchors.fill: parent
+                    color: themeViewBackgroundColor
+                }
 
                 ColumnLayout {
                     anchors.fill: parent
@@ -986,7 +1811,7 @@ Kirigami.ApplicationWindow {
 
                         delegate: Rectangle {
                             width: ListView.view.width
-                            height: 60
+                            height: Math.max(60, playlistNameLabel.implicitHeight + 20)
                             color: index % 2 === 0 ? themeViewBackgroundColor : themeAlternateBackgroundColor
 
                             RowLayout {
@@ -995,10 +1820,13 @@ Kirigami.ApplicationWindow {
                                 spacing: 10
 
                                 Text {
+                                    id: playlistNameLabel
                                     text: model.name
                                     font.bold: true
                                     color: themeTextColor
                                     Layout.fillWidth: true
+                                    wrapMode: Text.WrapAtWordBoundaryOrAnywhere
+                                    maximumLineCount: 2
                                     elide: Text.ElideRight
                                 }
 
@@ -1014,11 +1842,24 @@ Kirigami.ApplicationWindow {
                                 onClicked: {
                                     playlistTracksDialog.playlistId = model.playlistId
                                     playlistTracksDialog.playlistName = model.name
+                                    playlistTracksDialog.playlistTracks =
+                                            playlistManager.getPlaylistTracks(model.playlistId)
                                     playlistTracksDialog.open()
                                 }
                             }
                         }
                         ScrollBar.vertical: ScrollBar { }
+
+                        Text {
+                            anchors.centerIn: parent
+                            width: parent.width - 40
+                            visible: qPlaylistModel.count === 0
+                            text: qsTr("No playlists yet. Save the current queue or create a playlist.")
+                            color: themeTextColor
+                            opacity: 0.7
+                            wrapMode: Text.WrapAtWordBoundaryOrAnywhere
+                            horizontalAlignment: Text.AlignHCenter
+                        }
                     }
                 }
 
@@ -1036,9 +1877,10 @@ Kirigami.ApplicationWindow {
 
                 Dialog {
                     id: playlistTracksDialog
-                    property qint64 playlistId: -1
+                    property int playlistId: -1
                     property string playlistName: ""
-                    title: qsTr("Playlist: %1").arg(playlistName)
+                    property var playlistTracks: []
+                    title: playlistName ? qsTr("Playlist: %1").arg(playlistName) : qsTr("Playlist")
                     anchors.centerIn: parent
                     width: Math.min(600, parent.width - 40)
                     height: Math.min(500, parent.height - 40)
@@ -1050,24 +1892,44 @@ Kirigami.ApplicationWindow {
                         spacing: 10
 
                         Label {
-                            text: qsTr("Tracks in %1").arg(playlistName)
+                            text: playlistTracksDialog.playlistName ? qsTr("Tracks in %1").arg(playlistTracksDialog.playlistName) : qsTr("Tracks")
                             font.bold: true
                             color: themeTextColor
                             Layout.fillWidth: true
+                            wrapMode: Text.WrapAtWordBoundaryOrAnywhere
                         }
 
                         ListView {
                             Layout.fillWidth: true
                             Layout.fillHeight: true
-                            model: [] // playlistManager.getPlaylistTracks(playlistId)
+                            model: playlistTracksDialog.playlistTracks
                             delegate: Rectangle {
                                 width: ListView.view.width
-                                height: 40
+                                height: Math.max(40, playlistTrackText.implicitHeight + 20)
                                 RowLayout {
                                     anchors.fill: parent
                                     anchors.margins: 10
-                                    Text { text: model.title; color: themeTextColor; Layout.fillWidth: true }
-                                    Text { text: model.artist; color: themeTextColor; font.pixelSize: 12 }
+                                    ColumnLayout {
+                                        id: playlistTrackText
+                                        Layout.fillWidth: true
+                                        Text {
+                                            text: model.title
+                                            color: themeTextColor
+                                            Layout.fillWidth: true
+                                            wrapMode: Text.WrapAtWordBoundaryOrAnywhere
+                                            maximumLineCount: 2
+                                            elide: Text.ElideRight
+                                        }
+                                        Text {
+                                            text: model.artist
+                                            color: themeTextColor
+                                            font.pixelSize: 12
+                                            Layout.fillWidth: true
+                                            wrapMode: Text.WrapAtWordBoundaryOrAnywhere
+                                            maximumLineCount: 2
+                                            elide: Text.ElideRight
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -1083,14 +1945,230 @@ Kirigami.ApplicationWindow {
                 visible: false
             }
 
-            // Connections for coverFlow state changes
+            // === ALBUM DETAIL VIEW (TRACK LIST) ===
+            Item {
+                id: albumDetailView
+                anchors.fill: parent
+                z: 2
+                visible: false
+
+                property var selectedAlbum: null
+
+                // Header: back, cover, album info, play
+                RowLayout {
+                    id: albumDetailHeader
+                    anchors.top: parent.top
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.margins: 8
+                    spacing: 12
+
+                    Kirigami.ActionToolBar {
+                        Layout.preferredWidth: 120
+                        actions: [
+                            Kirigami.Action {
+                                icon.name: "go-previous"
+                                text: qsTr("Back")
+                                onTriggered: {
+                                    coverFlow.state = "libraryView"
+                                    albumDetailView.selectedAlbum = null
+                                }
+                            }
+                        ]
+                    }
+
+                    Rectangle {
+                        Layout.preferredWidth: 64
+                        Layout.preferredHeight: 64
+                        radius: 4
+                        color: themeViewBackgroundColor
+                        clip: true
+                        Image {
+                            anchors.fill: parent
+                            source: albumDetailView.selectedAlbum ? (albumDetailView.selectedAlbum.coverArtPath || "") : ""
+                            fillMode: Image.PreserveAspectCrop
+                        }
+                    }
+
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        spacing: 2
+                        Text {
+                            text: albumDetailView.selectedAlbum ? (albumDetailView.selectedAlbum.name || "") : ""
+                            font.pixelSize: 18 * fontScale; font.bold: true
+                            color: themeTextColor
+                            wrapMode: Text.WrapAtWordBoundaryOrAnywhere
+                            maximumLineCount: 2
+                            elide: Text.ElideRight
+                            Layout.fillWidth: true
+                        }
+                        Text {
+                            text: albumDetailView.selectedAlbum ? (albumDetailView.selectedAlbum.artist || "") : ""
+                            font.pixelSize: 13 * fontScale
+                            color: themeTextColor
+                            wrapMode: Text.WrapAtWordBoundaryOrAnywhere
+                            maximumLineCount: 2
+                            elide: Text.ElideRight
+                            Layout.fillWidth: true
+                        }
+                    }
+
+                    Button {
+                        icon.name: "media-playback-start"
+                        text: qsTr("Play")
+                        onClicked: {
+                            if (albumDetailView.selectedAlbum)
+                                playAlbumFromLibrary(albumDetailView.selectedAlbum.name,
+                                                     albumDetailView.selectedAlbum.artist,
+                                                     albumDetailView.selectedAlbum.coverArtPath)
+                        }
+                    }
+                }
+
+                // Track list for the selected album
+                ListView {
+                    id: albumTrackList
+                    anchors.top: albumDetailHeader.bottom
+                    anchors.topMargin: 4
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.bottom: parent.bottom
+                    clip: true
+                    model: trackModel
+
+                    delegate: Rectangle {
+                        width: ListView.view.width
+                        height: Math.max(60, albumTrackTextColumn.implicitHeight + 20)
+                        color: index % 2 === 0 ? themeViewBackgroundColor : themeAlternateBackgroundColor
+
+                        RowLayout {
+                            anchors.fill: parent
+                            anchors.margins: 10
+                            spacing: 10
+
+                            Rectangle {
+                                Layout.preferredWidth: 48
+                                Layout.preferredHeight: 48
+                                radius: 4
+                                color: themeViewBackgroundColor
+                                clip: true
+                                Image { anchors.fill: parent; source: model.coverArtPath; fillMode: Image.PreserveAspectCrop }
+                            }
+
+                            ColumnLayout {
+                                id: albumTrackTextColumn
+                                Layout.fillWidth: true
+                                spacing: 2
+                                Text {
+                                    text: model.title
+                                    font.pixelSize: 14
+                                    font.bold: true
+                                    color: themeTextColor
+                                    Layout.fillWidth: true
+                                    wrapMode: Text.WrapAtWordBoundaryOrAnywhere
+                                    maximumLineCount: 2
+                                    elide: Text.ElideRight
+                                }
+                                Text {
+                                    text: model.artist
+                                    font.pixelSize: 12
+                                    color: themeTextColor
+                                    Layout.fillWidth: true
+                                    wrapMode: Text.WrapAtWordBoundaryOrAnywhere
+                                    maximumLineCount: 2
+                                    elide: Text.ElideRight
+                                }
+                            }
+
+                            Text {
+                                text: formatDuration(model.duration)
+                                color: themeTextColor
+                                font.pixelSize: 12
+                            }
+                        }
+
+                        MouseArea {
+                            anchors.fill: parent
+                            acceptedButtons: Qt.LeftButton | Qt.RightButton
+                            onClicked: function(mouse) {
+                                if (mouse.button === Qt.RightButton) {
+                                    trackContextMenu.popup()
+                                } else {
+                                    QueueManager.playNow(Qt.resolvedUrl("file://" + model.filePath), {
+                                        title: model.title,
+                                        artist: model.artist,
+                                        album: model.album,
+                                        coverArtPath: model.coverArtPath,
+                                        duration: model.duration,
+                                        filePath: model.filePath,
+                                        trackId: model.trackId
+                                    })
+                                }
+                            }
+
+                            Menu {
+                                id: trackContextMenu
+
+                                MenuItem {
+                                    text: qsTr("Play Now")
+                                    onTriggered: QueueManager.playNow(Qt.resolvedUrl("file://" + model.filePath), {
+                                        title: model.title,
+                                        artist: model.artist,
+                                        album: model.album,
+                                        coverArtPath: model.coverArtPath,
+                                        duration: model.duration,
+                                        filePath: model.filePath,
+                                        trackId: model.trackId
+                                    })
+                                }
+                                MenuItem {
+                                    text: qsTr("Add to Queue")
+                                    onTriggered: QueueManager.addToQueue(Qt.resolvedUrl("file://" + model.filePath), {
+                                        title: model.title,
+                                        artist: model.artist,
+                                        album: model.album,
+                                        coverArtPath: model.coverArtPath,
+                                        duration: model.duration,
+                                        filePath: model.filePath,
+                                        trackId: model.trackId
+                                    })
+                                }
+                                MenuItem {
+                                    text: qsTr("View Artist")
+                                    onTriggered: {
+                                        coverFlow.libraryFilter = ""
+                                        albumModel.setArtistFilter(model.artist)
+                                        coverFlow.viewMode = "grid"
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    ScrollBar.vertical: ScrollBar { }
+                }
+            }
+
+            // Connections for coverFlow state/mode changes
             Connections {
                 target: coverFlow
                 function onStateChanged(newState) {
+                    console.log("coverFlow.state changed to:", newState);
                     if (newState === "libraryView") {
-                        if (coverFlow.viewMode === "artists") artistModel.refresh()
-                        else if (coverFlow.viewMode === "grid") albumModel.refresh()
-                        else if (coverFlow.viewMode === "browser") fileBrowserModel.setRootPath(defaultMusicDir)
+                        coverFlow.refreshLibraryModeData()
+                    } else if (newState === "albumDetailView") {
+                        console.log("albumDetailView activated, selectedAlbum:", albumDetailView.selectedAlbum);
+                        if (albumDetailView.selectedAlbum) {
+                            console.log("Calling setAlbumFilter with:", albumDetailView.selectedAlbum.name, albumDetailView.selectedAlbum.artist);
+                            trackModel.setAlbumFilter(albumDetailView.selectedAlbum.name, albumDetailView.selectedAlbum.artist)
+                        }
+                    }
+                }
+                // Mode switches inside the library view don't change coverFlow.state,
+                // so refresh the data backing the newly selected mode here too.
+                function onViewModeChanged() {
+                    if (coverFlow.state === "libraryView") {
+                        coverFlow.refreshLibraryModeData()
                     }
                 }
             }

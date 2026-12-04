@@ -16,6 +16,7 @@
 #include <utility>
 #include <fcntl.h>
 #include <unistd.h>
+#include <strings.h>
 
 constexpr int SAMPLE_RATE = 44100;
 constexpr int LATENCY_USEC = 50000;
@@ -181,8 +182,9 @@ void PulseAudioInput::server_info_callback(pa_context * /*c*/, const pa_server_i
         return;
     }
 
-    // Don't fallback to default monitor source - only use MPD streams
-    Q_EMIT p->error(QStringLiteral("No MPD audio stream found"));
+    // Fallback: capture the default sink's monitor so the visualizer works
+    // even before Quester's own stream is registered.
+    Q_EMIT p->error(QStringLiteral("No Quester audio stream found, falling back to default monitor"));
 }
 
 void PulseAudioInput::sink_input_info_callback(
@@ -193,19 +195,27 @@ void PulseAudioInput::sink_input_info_callback(
         return;
 
     if (eol > 0) {
-        // If we haven't found an MPD stream yet, fail gracefully
+        // If we haven't found Quester's stream yet, fall back to the default
+        // monitor source so the visualizer still captures local playback.
         if (!p->m_stream) {
-            Q_EMIT p->error(QStringLiteral("No MPD audio stream found"));
+            pa_operation *o = pa_context_get_sink_info_by_name(
+                c, "@DEFAULT_MONITOR@", sink_info_callback, p);
+            if (o)
+                pa_operation_unref(o);
         }
         return;
     }
 
     if (i) {
         const char *app_name = pa_proplist_gets(i->proplist, "application.name");
+        const char *binary = pa_proplist_gets(i->proplist, "application.process.binary");
         const char *media_name = pa_proplist_gets(i->proplist, "media.name");
 
-        if ((app_name && (strcmp(app_name, "Music Player Daemon") == 0 || strcmp(app_name, "mpd") == 0)) ||
-            (media_name && (strcmp(media_name, "Music Player Daemon") == 0 || strcmp(media_name, "mpd") == 0))) {
+        auto containsQuester = [](const char *s) {
+            return s && (strcasecmp(s, "quester") == 0 || strcasestr(s, "quester") != nullptr);
+        };
+
+        if (containsQuester(app_name) || containsQuester(binary) || containsQuester(media_name)) {
             if (!p->m_stream) { // Check if we already created a stream
                 pa_operation *o
                     = pa_context_get_sink_info_by_index(c, i->sink, sink_info_callback, p);
@@ -224,12 +234,11 @@ void PulseAudioInput::sink_info_callback(
         return;
     }
 
-    // Only create stream if it's an MPD monitor source
-    QString monitor_source = QString::fromUtf8(i->monitor_source_name);
-    if (monitor_source.contains("mpd") || monitor_source.contains("MPD")) {
+    // Capture the sink's monitor source (where Quester's output lands)
+    if (i->monitor_source_name) {
         p->createStream(i->monitor_source_name);
     } else {
-        Q_EMIT p->error(QStringLiteral("No MPD audio stream found"));
+        Q_EMIT p->error(QStringLiteral("No audio monitor source found"));
     }
 }
 
@@ -383,19 +392,52 @@ void PipeWireInput::on_core_error(void *userdata, uint32_t, int, int res, const 
 void PipeWireInput::registry_event_global(void *userdata, uint32_t id, uint32_t, const char *type, uint32_t, const struct spa_dict *props)
 {
     auto *p = static_cast<PipeWireInput *>(userdata);
-    if (p->m_quit || p->m_target_id != PW_ID_ANY) return;
+    if (p->m_quit) return;
 
     if (props && strcmp(type, PW_TYPE_INTERFACE_Node) == 0) {
         const char *appName = spa_dict_lookup(props, PW_KEY_APP_NAME);
+        const char *binary = spa_dict_lookup(props, PW_KEY_APP_PROCESS_BINARY);
         const char *mediaName = spa_dict_lookup(props, PW_KEY_MEDIA_NAME);
+        const char *mediaClass = spa_dict_lookup(props, PW_KEY_MEDIA_CLASS);
 
-        bool isMpd = (appName && (strcmp(appName, "Music Player Daemon") == 0 || strcmp(appName, "mpd") == 0)) ||
-                     (mediaName && (strcmp(mediaName, "Music Player Daemon") == 0 || strcmp(mediaName, "mpd") == 0));
+        if (qEnvironmentVariableIsSet("QUESTER_VIZ_DEBUG")) {
+            qDebug().noquote() << "[PipeWire] node" << id
+                               << "class:" << (mediaClass ? mediaClass : "-")
+                               << "app:" << (appName ? appName : "-")
+                               << "binary:" << (binary ? binary : "-")
+                               << "media:" << (mediaName ? mediaName : "-");
+        }
 
-        if (isMpd) {
+        auto containsQuester = [](const char *s) {
+            return s && strcasestr(s, "quester") != nullptr;
+        };
+
+        // Match Quester's own playback node only (by app name / process
+        // binary). Streams from other players (e.g. "Music Player Daemon")
+        // never match, and fuzzy media-name matching is deliberately avoided.
+        bool isQuester = containsQuester(appName) || containsQuester(binary);
+
+        if (isQuester) {
+            // Prefer Quester's own playback node; if we are currently
+            // capturing the fallback sink, upgrade to Quester's node.
+            const bool retarget = (p->m_stream != nullptr &&
+                                   p->m_target_id != PW_ID_ANY && p->m_target_id != id);
             p->m_target_id = id;
+            p->m_fallback_id = PW_ID_ANY;
+            if (retarget) {
+                if (qEnvironmentVariableIsSet("QUESTER_VIZ_DEBUG"))
+                    qDebug() << "[PipeWire] upgrading capture from fallback sink to Quester node" << id;
+                pw_stream_destroy(p->m_stream);
+                p->m_stream = nullptr;
+            }
             p->createStream();
             // Don't need to listen anymore
+            pw_thread_loop_signal(p->m_loop, false);
+        } else if (p->m_target_id == PW_ID_ANY && p->m_fallback_id == PW_ID_ANY &&
+                   mediaClass && strcmp(mediaClass, "Audio/Sink") == 0) {
+            // Remember the first audio sink as a fallback target
+            p->m_fallback_id = id;
+            // Wake the waiter so it can re-check (it keeps waiting for Quester)
             pw_thread_loop_signal(p->m_loop, false);
         }
     }
@@ -439,10 +481,10 @@ void PipeWireInput::createStream() {
 
     if (pw_stream_connect(m_stream,
                       PW_DIRECTION_INPUT,
-                      m_target_id, // Connect to the found MPD node
+                      m_target_id, // Connect to the found Quester node
                       (pw_stream_flags)(PW_STREAM_FLAG_AUTOCONNECT | PW_STREAM_FLAG_MAP_BUFFERS | PW_STREAM_FLAG_RT_PROCESS),
                       params.data(), 1) != 0) {
-        Q_EMIT error(QStringLiteral("Failed to connect PipeWire stream to MPD"));
+        Q_EMIT error(QStringLiteral("Failed to connect PipeWire stream to the Quester audio node"));
         stopImpl();
     }
 }
@@ -486,13 +528,21 @@ void PipeWireInput::start()
     pw_registry_add_listener(m_registry, &m_registry_listener, &registry_events, this);
 
     pw_thread_loop_start(m_loop);
-    
-    // Give some time for the registry to find MPD.
-    // A better approach would be a timeout mechanism.
-    pw_thread_loop_timed_wait(m_loop, 2 * 1000);
+
+    // Wait (locked, in 1s steps — pw_thread_loop_timed_wait takes SECONDS)
+    // for the registry to surface Quester's playback node.
+    pw_thread_loop_lock(m_loop);
+    for (int i = 0; i < 5 && m_target_id == PW_ID_ANY && !m_quit; ++i)
+        pw_thread_loop_timed_wait(m_loop, 1);
+    if (m_target_id == PW_ID_ANY && m_fallback_id != PW_ID_ANY && !m_quit) {
+        Q_EMIT error(QStringLiteral("Quester stream not found in PipeWire, capturing the default sink"));
+        m_target_id = m_fallback_id;
+        createStream();
+    }
+    pw_thread_loop_unlock(m_loop);
 
     if (m_target_id == PW_ID_ANY) {
-        Q_EMIT error(QStringLiteral("Could not find MPD sink in PipeWire. Is MPD playing?"));
+        Q_EMIT error(QStringLiteral("Could not find an audio sink in PipeWire. Is anything playing?"));
         stopImpl();
     }
 }
@@ -801,13 +851,13 @@ void AudioVisualizer::setVisualizerBarGap(int gap)
 auto AudioVisualizer::fifoPath() const -> QString
 {
     QSettings s(QStringLiteral("Quester"), QStringLiteral("Quester"));
-    return s.value(QStringLiteral("fifoPath"), QStringLiteral("/tmp/mpd.fifo")).toString();
+    return s.value(QStringLiteral("fifoPath"), QStringLiteral("/tmp/quester.fifo")).toString();
 }
 
 void AudioVisualizer::setFifoPath(const QString &path)
 {
     QSettings s(QStringLiteral("Quester"), QStringLiteral("Quester"));
-    const QString current = s.value(QStringLiteral("fifoPath"), QStringLiteral("/tmp/mpd.fifo")).toString();
+    const QString current = s.value(QStringLiteral("fifoPath"), QStringLiteral("/tmp/quester.fifo")).toString();
     if (current == path) return;
     s.setValue(QStringLiteral("fifoPath"), path);
     if (m_active) { stop(); start(); }
@@ -832,8 +882,8 @@ void AudioVisualizer::start()
 
     QSettings settings(QStringLiteral("Quester"), QStringLiteral("Quester"));
 
-    // Prioritize MPD FIFO input
-    QString fifoPath = settings.value("fifoPath", QStringLiteral("/tmp/mpd.fifo")).toString();
+    // Prioritize raw FIFO input if the user configured one
+    QString fifoPath = settings.value("fifoPath", QStringLiteral("/tmp/quester.fifo")).toString();
     if (QFile::exists(fifoPath)) {
         m_input = new FifoInput(fifoPath, this);
     } else if (m_audioSource == QStringLiteral("pipewire")) {

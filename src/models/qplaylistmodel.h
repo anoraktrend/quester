@@ -22,10 +22,11 @@ public:
     };
     Q_ENUM(Roles)
 
+    explicit QPlaylistModel(QObject *parent = nullptr);
     explicit QPlaylistModel(LibraryDatabase *database, QObject *parent = nullptr);
     ~QPlaylistModel() override = default;
 
-    void refresh();
+    Q_INVOKABLE void refresh();
 
     QHash<int, QByteArray> roleNames() const override;
     QVariant data(const QModelIndex &index, int role) const override;
@@ -37,6 +38,8 @@ Q_SIGNALS:
 
 private:
     LibraryDatabase *m_database;
+
+    int columnIndexForName(const QString &name) const;
 };
 
 #endif // PLAYLISTMODEL_H

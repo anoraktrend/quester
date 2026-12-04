@@ -5,6 +5,7 @@
 #include <QVariantMap>
 #include <QMutex>
 #include <QFuture>
+#include <QJSValue>
 
 class QNetworkAccessManager;
 class QSqlDatabase;
@@ -36,6 +37,13 @@ public:
     Q_INVOKABLE void fetchExternalActivityData(const QString &period);
     Q_INVOKABLE QString artistImageUrl(const QString &artist);
 
+    // Artist image fetching (TheAudioDB -> Bandcamp, cached under CacheLocation/artist_images)
+    Q_INVOKABLE void fetchArtistImage(const QString &artistName, const QJSValue &callback);
+    QString getArtistImageCachePath(const QString &artistName) const;
+
+    // Album cover lookup from the cover cache (file:// URL or empty)
+    Q_INVOKABLE QString albumArtUrl(const QString &artist, const QString &album);
+
     // Playlist functions
     Q_INVOKABLE void sendQueueAsPlaylist(const QString &playlistName, const QVariantList &tracks);
     Q_INVOKABLE void savePlaylistToListenBrainz(const QString &playlistName, const QVariantList &tracks);
@@ -54,6 +62,8 @@ public:
     Q_PROPERTY(bool credentialsValid READ credentialsValid NOTIFY credentialsValidChanged)
     Q_PROPERTY(bool playlistSaved READ playlistSaved NOTIFY playlistSavedChanged)
     Q_PROPERTY(QVariantMap externalActivityData READ externalActivityData NOTIFY externalActivityDataChanged)
+    Q_PROPERTY(QString listenBrainzUsername READ listenBrainzUsername WRITE setListenBrainzUsername NOTIFY listenBrainzUsernameChanged)
+    Q_PROPERTY(QString listenBrainzToken READ listenBrainzToken WRITE setListenBrainzToken NOTIFY listenBrainzTokenChanged)
 
     // Public accessors
     auto lastfmCredentialsValid() const -> bool { return m_lastfmCredentialsValid; }
@@ -62,6 +72,8 @@ public:
     auto credentialsValid() const -> bool { return m_credentialsValid; }
     auto playlistSaved() const -> bool { return m_playlistSaved; }
     auto externalActivityData() const -> QVariantMap { return m_externalActivityData; }
+    auto listenBrainzUsername() const -> QString { return m_lbUsername; }
+    auto listenBrainzToken() const -> QString { return m_lbToken; }
 
 signals:
     void wrappedGenerated(const QString &path);
@@ -77,6 +89,12 @@ signals:
     void lastfmScrobbleSuccess(int count);
     void lastfmAuthTokenReceived(const QString &token, const QString &authUrl);
     void externalActivityDataChanged();
+    void listenBrainzUsernameChanged();
+    void listenBrainzTokenChanged();
+
+public Q_SLOTS:
+    void setListenBrainzUsername(const QString &username) { m_lbUsername = username; emit listenBrainzUsernameChanged(); }
+    void setListenBrainzToken(const QString &token) { m_lbToken = token; emit listenBrainzTokenChanged(); }
 
 private:
     void initDb();

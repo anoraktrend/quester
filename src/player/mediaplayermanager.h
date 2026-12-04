@@ -58,6 +58,8 @@ public:
     Q_INVOKABLE void setMuted(bool muted);
     Q_INVOKABLE void setLoopMode(LoopMode mode);
     Q_INVOKABLE void setShuffle(bool enabled);
+    Q_INVOKABLE void setSource(const QUrl &url);
+    Q_INVOKABLE void setMetadata(const QVariantMap &metadata);
 
     // Queue management (delegated to QueueManager)
     Q_INVOKABLE void setQueueManager(QObject *queueManager);

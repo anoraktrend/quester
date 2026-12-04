@@ -36,15 +36,16 @@ public:
     };
     Q_ENUM(Roles)
 
+    explicit QTrackModel(QObject *parent = nullptr);
     explicit QTrackModel(LibraryDatabase *database, QObject *parent = nullptr);
     ~QTrackModel() override = default;
 
-    void setQuery(const QString &query = QString());
-    void setFilter(const QString &filter);
-    void setArtistFilter(const QString &artist);
-    void setAlbumFilter(const QString &album, const QString &artist = QString());
-    void setSearchQuery(const QString &query);
-    void refresh();
+    Q_INVOKABLE void setQuery(const QString &query = QString());
+    Q_INVOKABLE void setFilter(const QString &filter);
+    Q_INVOKABLE void setArtistFilter(const QString &artist);
+    Q_INVOKABLE void setAlbumFilter(const QString &album, const QString &artist = QString());
+    Q_INVOKABLE void setSearchQuery(const QString &query);
+    Q_INVOKABLE void refresh();
 
     QHash<int, QByteArray> roleNames() const override;
     QVariant data(const QModelIndex &index, int role) const override;
@@ -53,10 +54,13 @@ public:
 
 Q_SIGNALS:
     void countChanged();
+    void filterChanged(const QString &filter);
 
 private:
     LibraryDatabase *m_database;
     QString m_baseQuery;
+
+    int columnIndexForName(const QString &name) const;
 };
 
 #endif // TRACKMODEL_H

@@ -86,10 +86,6 @@ endif()
 # TagLib for metadata
 find_package(TagLib 2.0 REQUIRED)
 
-# libmpdclient (for legacy MPD support during transition)
-find_package(PkgConfig REQUIRED)
-pkg_check_modules(MPDCLIENT REQUIRED IMPORTED_TARGET libmpdclient)
-
 # Linux audio (PulseAudio/PipeWire)
 if(UNIX AND NOT APPLE)
     pkg_check_modules(PULSEAUDIO REQUIRED IMPORTED_TARGET libpulse)
@@ -151,7 +147,7 @@ qt_add_resources(quester_resources resources/resources.qrc)
 # =============================================================================
 # QUESTER LIBRARY (Backend: Database, Scanner, Metadata, Cover Art, MusicBrainz)
 # =============================================================================
-add_library(QuesterLibrary STATIC
+add_library(QuesterLibrary SHARED
     src/library/librarydatabase.cpp
     src/library/trackmetadata.cpp
     src/library/medialibraryscanner.cpp
@@ -184,9 +180,11 @@ target_link_libraries(QuesterLibrary PRIVATE
 # =============================================================================
 # QUESTER PLAYER (Playback: MediaPlayer, Queue, Playlist, Audio Output)
 # =============================================================================
-add_library(QuesterPlayer STATIC
+add_library(QuesterPlayer SHARED
     src/player/mediaplayermanager.cpp
     src/player/queuemanager.cpp
+    src/player/gistaudioanalyzer.cpp
+    src/player/gistaudioanalyzer.h
     src/player/playlistmanager.cpp
     src/player/audiooutputselector.cpp
 )
@@ -197,6 +195,7 @@ target_link_libraries(QuesterPlayer PRIVATE
     Qt6::Widgets
     Qt6::Sql
     QuesterLibrary
+    Gist
 )
 
 target_include_directories(QuesterPlayer PRIVATE
@@ -204,44 +203,49 @@ target_include_directories(QuesterPlayer PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/src/library
 )
 
+if(UNIX AND NOT APPLE AND NOT ANDROID)
+    find_package(PkgConfig QUIET)
+    if(PkgConfig_FOUND)
+        pkg_check_modules(GSTREAMER_APP QUIET IMPORTED_TARGET gstreamer-1.0 gstreamer-app-1.0)
+        if(GSTREAMER_APP_FOUND)
+            target_link_libraries(QuesterPlayer PRIVATE PkgConfig::GSTREAMER_APP)
+            target_compile_definitions(QuesterPlayer PRIVATE QUESTER_USE_GSTREAMER_ANALYZER)
+        endif()
+    endif()
+endif()
+
+
+
 # =============================================================================
 # QUESTER MODELS (QML Models: Track, Album, Artist, Queue, Playlist, FileSystem)
 # =============================================================================
-add_library(QuesterModels STATIC
-    src/models/qtrackmodel.cpp
-    src/models/qalbummodel.cpp
-    src/models/qartistmodel.cpp
-    src/models/qqueuemodel.cpp
-    src/models/qplaylistmodel.cpp
-    src/models/qfilesystemmodel.cpp
-)
-
-target_link_libraries(QuesterModels PRIVATE
-    Qt6::Core
-    Qt6::Qml
-    Qt6::Sql
-    Qt6::Widgets
-    Qt6::Multimedia
-    QuesterLibrary
-)
-
-target_include_directories(QuesterModels PRIVATE
-    ${CMAKE_CURRENT_SOURCE_DIR}/src
-    ${CMAKE_CURRENT_SOURCE_DIR}/src/library
-    ${CMAKE_CURRENT_SOURCE_DIR}/src/player
-)
+# Models are now compiled directly into the main executable to avoid QML plugin issues
+# add_library(QuesterModels SHARED
+#     src/models/qtrackmodel.cpp
+#     src/models/qalbummodel.cpp
+#     src/models/qartistmodel.cpp
+#     src/models/qqueuemodel.cpp
+#     src/models/qplaylistmodel.cpp
+# # )
 
 # =============================================================================
 # MAIN EXECUTABLE
 # =============================================================================
 qt_add_executable(quester
     src/main.cpp
-    src/quester.cpp
-    src/quester.h
     src/audiovisualizer.cpp
     src/audiovisualizer.h
     src/statistics.cpp
     src/statistics.h
+    src/models/qtrackmodel.cpp
+    src/models/qalbummodel.cpp
+    src/models/qartistmodel.cpp
+    src/models/qqueuemodel.cpp
+    src/models/qplaylistmodel.cpp
+    src/settingswrapper.cpp
+    src/settingswrapper.h
+    src/trayicon.cpp
+    src/trayicon.h
     ${quester_resources}
 )
 
@@ -255,6 +259,9 @@ endif()
 
 target_include_directories(quester PRIVATE
     src
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/library
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/player
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/models
     ${CMAKE_CURRENT_SOURCE_DIR}/vendor/gist/src
     ${CMAKE_CURRENT_SOURCE_DIR}/vendor/gist/libs/kiss_fft130
 )
@@ -273,7 +280,6 @@ qt_add_qml_module(quester
         qml/VisualizerView.qml
         qml/WrappedView.qml
         qml/SettingsWindow.qml
-        qml/GridViewMode.qml
     RESOURCE_PREFIX qml
 )
 
@@ -303,11 +309,9 @@ target_link_libraries(quester PRIVATE
     Qt6::Xml
     Qt6::OpenGL
     Qt6::DBus
-    PkgConfig::MPDCLIENT
     Gist
     QuesterLibrary
     QuesterPlayer
-    QuesterModels
 )
 
 # Platform-specific

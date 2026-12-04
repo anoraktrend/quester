@@ -3,6 +3,12 @@
 #include <QSqlRecord>
 #include <QDebug>
 
+QPlaylistModel::QPlaylistModel(QObject *parent)
+    : QSqlQueryModel(parent)
+    , m_database(nullptr)
+{
+}
+
 QPlaylistModel::QPlaylistModel(LibraryDatabase *database, QObject *parent)
     : QSqlQueryModel(parent)
     , m_database(database)
@@ -47,24 +53,42 @@ QVariant QPlaylistModel::data(const QModelIndex &index, int role) const
         return QVariant();
     }
 
-    QSqlRecord record = this->record(index.row());
-
-    switch (role) {
-    case IdRole:
-        return record.value("id");
-    case NameRole:
-        return record.value("name");
-    case DescriptionRole:
-        return record.value("description");
-    case CreatedRole:
-        return record.value("created");
-    case ModifiedRole:
-        return record.value("modified");
-    case TrackCountRole:
-        return record.value("track_count");
-    default:
+    // For Qt::DisplayRole and Qt::EditRole, use base implementation
+    if (role == Qt::DisplayRole || role == Qt::EditRole) {
         return QSqlQueryModel::data(index, role);
     }
+
+    // For custom roles, map roles to column names
+    static QHash<int, QString> roleToColumn = {
+        {IdRole, "id"},
+        {NameRole, "name"},
+        {DescriptionRole, "description"},
+        {CreatedRole, "created"},
+        {ModifiedRole, "modified"},
+        {TrackCountRole, "track_count"}
+    };
+
+    auto it = roleToColumn.find(role);
+    if (it != roleToColumn.end()) {
+        int column = columnIndexForName(*it);
+        if (column >= 0) {
+            QModelIndex columnIndex = index.siblingAtColumn(column);
+            return QSqlQueryModel::data(columnIndex, Qt::DisplayRole);
+        }
+    }
+
+    return QSqlQueryModel::data(index, role);
+}
+
+int QPlaylistModel::columnIndexForName(const QString &name) const
+{
+    QSqlRecord record = QSqlQueryModel::record(0);
+    for (int i = 0; i < record.count(); ++i) {
+        if (record.fieldName(i) == name) {
+            return i;
+        }
+    }
+    return -1;
 }
 
 QVariantMap QPlaylistModel::get(int row) const
@@ -72,11 +96,12 @@ QVariantMap QPlaylistModel::get(int row) const
     QVariantMap map;
     if (row < 0 || row >= rowCount()) return map;
 
-    QHash<int, QByteArray> roles = roleNames();
-    QModelIndex idx = index(row, 0);
+    QSqlRecord record = QSqlQueryModel::record(row);
+    if (record.isEmpty()) return map;
 
+    QHash<int, QByteArray> roles = roleNames();
     for (auto it = roles.constBegin(); it != roles.constEnd(); ++it) {
-        map[QString::fromUtf8(it.value())] = data(idx, it.key());
+        map[QString::fromUtf8(it.value())] = record.value(it.key());
     }
 
     return map;

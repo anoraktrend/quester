@@ -33,11 +33,31 @@ MediaPlayerManager::MediaPlayerManager(QObject *parent)
     });
 
     connect(m_player, &QMediaPlayer::metaDataChanged, this, [this]() {
-        QVariantMap meta;
-        // Extract metadata from player
-        // Note: QMediaMetaData is not directly accessible in Qt 6 the same way
-        // We'll rely on the queue manager to provide metadata
-        m_currentMetadata = meta;
+        // Merge the file's own tags into the current metadata WITHOUT
+        // clobbering what the queue manager provided (notably coverArtPath,
+        // which drives the visualizer backdrop and MPRIS artUrl).
+        const QMediaMetaData md = m_player->metaData();
+        QVariantMap merged = m_currentMetadata;
+        const QHash<QMediaMetaData::Key, QByteArray> fillKeys = {
+            {QMediaMetaData::Title, "title"},
+            {QMediaMetaData::ContributingArtist, "artist"},
+            {QMediaMetaData::AlbumTitle, "album"},
+            {QMediaMetaData::AlbumArtist, "albumArtist"},
+        };
+        bool changed = false;
+        for (auto it = fillKeys.constBegin(); it != fillKeys.constEnd(); ++it) {
+            const QString value = md.stringValue(it.key());
+            const QString key = QString::fromUtf8(it.value());
+            if (value.isEmpty())
+                continue;
+            if (!merged.contains(key) || merged.value(key).toString().isEmpty()) {
+                merged[key] = value;
+                changed = true;
+            }
+        }
+        if (!changed)
+            return;
+        m_currentMetadata = merged;
         emit currentMetadataChanged();
     });
 
@@ -157,6 +177,19 @@ void MediaPlayerManager::setAudioOutputDevice(const QByteArray &deviceId)
     // Qt 6.6+ supports device selection
     // m_audioOutput->setDevice(QMediaDevices::AudioOutput(deviceId));
     Q_UNUSED(deviceId);
+}
+
+void MediaPlayerManager::setSource(const QUrl &url)
+{
+    m_player->setSource(url);
+}
+
+void MediaPlayerManager::setMetadata(const QVariantMap &metadata)
+{
+    if (m_currentMetadata == metadata)
+        return;
+    m_currentMetadata = metadata;
+    emit currentMetadataChanged();
 }
 
 void MediaPlayerManager::updateState(QMediaPlayer::PlaybackState state)

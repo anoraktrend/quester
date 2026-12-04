@@ -1,4 +1,9 @@
 #include "dbus.h"
+
+#include "player/mediaplayermanager.h"
+#include "player/queuemanager.h"
+#include "player/playlistmanager.h"
+
 #include <QCoreApplication>
 #include <QDBusConnection>
 #include <QDBusMessage>
@@ -11,7 +16,6 @@
 
 const int PLAYLIST_PATH_PREFIX_LENGTH = 34;
 const qint64 MICROSECONDS_PER_SECOND = 1000000;
-const int VOLUME_SCALE = 100;
 
 QDBusArgument & operator<<(QDBusArgument &argument, const MprisPlaylist &playlist) {
     argument.beginStructure();
@@ -58,9 +62,11 @@ static auto decodePlaylistId(const QDBusObjectPath &path) -> QString {
     return {};
 }
 
-DBusService::DBusService(MpdClient *mpdClient, QObject *parent)
+DBusService::DBusService(MediaPlayerManager *player, QueueManager *queue, PlaylistManager *playlists, QObject *parent)
     : QObject(parent)
-    , m_mpdClient(mpdClient)
+    , m_player(player)
+    , m_queue(queue)
+    , m_playlists(playlists)
     , m_connection(QDBusConnection::sessionBus())
 {
     // Check if D-Bus connection is valid
@@ -95,40 +101,25 @@ DBusService::DBusService(MpdClient *mpdClient, QObject *parent)
         qDebug() << "Successfully registered MPRIS service" << serviceName;
     }
 
+    connectPlayerSignals();
+
     // Emit initial TrackListReplaced
     QString currentTrackId = "/org/mpris/MediaPlayer2/TrackList/NoTrack";
-    if (m_mpdClient && m_mpdClient->queueModel()->m_currentSongId != -1) {
-        QList<QueueItem> queue = m_mpdClient->queueModel()->m_queue;
-        int currentIndex = -1;
-        for (int i = 0; i < queue.size(); ++i) {
-            if (queue[i].id == m_mpdClient->queueModel()->m_currentSongId) {
-                currentIndex = i;
-                break;
-            }
-        }
-        if (currentIndex != -1) {
-            currentTrackId = positionToTrackId(currentIndex);
-        }
+    int currentIndex = m_queue ? m_queue->currentIndex() : -1;
+    if (currentIndex != -1) {
+        currentTrackId = positionToTrackId(currentIndex);
+        if (currentTrackId.isEmpty())
+            currentTrackId = "/org/mpris/MediaPlayer2/TrackList/NoTrack";
     }
     emit TrackListReplaced(tracks(), QDBusObjectPath(currentTrackId));
 
-    // Connect to MPD client signals
-    if (mpdClient) {
-        connect(mpdClient, &MpdClient::stateChanged, this, &DBusService::broadcastProperties);
-        connect(mpdClient, &MpdClient::volumeChanged, this, &DBusService::broadcastProperties);
-        connect(mpdClient, &MpdClient::artistChanged, this, &DBusService::broadcastProperties);
-        connect(mpdClient, &MpdClient::titleChanged, this, &DBusService::broadcastProperties);
-        connect(mpdClient, &MpdClient::albumChanged, this, &DBusService::broadcastProperties);
-        connect(mpdClient, &MpdClient::durationChanged, this, &DBusService::broadcastProperties);
-        connect(mpdClient, &MpdClient::repeatChanged, this, &DBusService::broadcastProperties);
-        connect(mpdClient, &MpdClient::randomChanged, this, &DBusService::broadcastProperties);
-        connect(mpdClient, &MpdClient::singleChanged, this, &DBusService::broadcastProperties);
-        connect(mpdClient, &MpdClient::currentSongChanged, this, &DBusService::broadcastProperties);
-        mpdClient->refreshPlaylists();
-
-        // Populate initial tracklist
-        for (const auto &item : mpdClient->queueModel()->m_queue) {
-            createTrackId(item.uri);
+    // Populate initial tracklist
+    if (m_queue) {
+        const QVariantList queue = m_queue->queue();
+        for (const QVariant &v : queue) {
+            QString uri = v.toMap().value("url").toString();
+            if (!uri.isEmpty())
+                createTrackId(uri);
         }
     }
 }
@@ -136,36 +127,59 @@ DBusService::DBusService(MpdClient *mpdClient, QObject *parent)
 DBusService::~DBusService()
 = default;
 
+void DBusService::setWindow(QQuickWindow *window)
+{
+    m_window = window;
+}
+
+void DBusService::connectPlayerSignals()
+{
+    if (!m_player)
+        return;
+
+    connect(m_player, &MediaPlayerManager::stateChanged, this, &DBusService::broadcastProperties);
+    connect(m_player, &MediaPlayerManager::volumeChanged, this, &DBusService::broadcastProperties);
+    connect(m_player, &MediaPlayerManager::loopModeChanged, this, &DBusService::broadcastProperties);
+    connect(m_player, &MediaPlayerManager::shuffleChanged, this, &DBusService::broadcastProperties);
+    connect(m_player, &MediaPlayerManager::currentMetadataChanged, this, &DBusService::broadcastProperties);
+    connect(m_player, &MediaPlayerManager::currentMediaChanged, this, &DBusService::broadcastProperties);
+    if (m_queue) {
+        connect(m_queue, &QueueManager::currentIndexChanged, this, &DBusService::broadcastProperties);
+        connect(m_queue, &QueueManager::queueChanged, this, &DBusService::broadcastProperties);
+        connect(m_queue, &QueueManager::playbackModeChanged, this, &DBusService::broadcastProperties);
+    }
+}
+
 auto DBusService::canGoNext() const -> bool
 {
-    return m_mpdClient != nullptr;
+    return m_queue && m_queue->count() > 0;
 }
 
 auto DBusService::canGoPrevious() const -> bool
 {
-    return m_mpdClient != nullptr;
+    return m_queue && m_queue->count() > 0;
 }
 
 auto DBusService::canPlay() const -> bool
 {
-    return m_mpdClient != nullptr;
+    return m_player != nullptr;
 }
 
 auto DBusService::canPause() const -> bool
 {
-    return m_mpdClient != nullptr;
+    return m_player != nullptr;
 }
 
-auto DBusService::getMetadataForTrack(const QueueItem &item) const -> QVariantMap
+auto DBusService::getMetadataForTrack(const QVariantMap &item) const -> QVariantMap
 {
     QVariantMap metadata;
 
-    QString uri = item.uri;
-    QString title = item.title;
-    QString artist = item.artist;
-    QString album = item.album;
-    QString albumArt = m_mpdClient->albumArt();
-    qint64 duration = item.durationSecs;
+    QString uri = item.value("url").toString();
+    QString title = item.value("title").toString();
+    QString artist = item.value("artist").toString();
+    QString album = item.value("album").toString();
+    QString albumArt = item.value("coverArtPath").toString();
+    qint64 durationMs = item.value("duration").toLongLong();
 
     // Only include metadata if we have a valid track
     if (uri.isEmpty() && title.isEmpty() && artist.isEmpty()) {
@@ -175,7 +189,7 @@ auto DBusService::getMetadataForTrack(const QueueItem &item) const -> QVariantMa
     // Create a proper track ID for MPRIS
     QString trackId = createTrackId(uri);
     metadata["mpris:trackid"] = QDBusObjectPath(trackId);
-    
+
     // Basic track information
     if (!title.isEmpty()) {
         metadata["xesam:title"] = title;
@@ -186,8 +200,8 @@ auto DBusService::getMetadataForTrack(const QueueItem &item) const -> QVariantMa
     if (!album.isEmpty()) {
         metadata["xesam:album"] = album;
     }
-    if (duration > 0) {
-        metadata["mpris:length"] = static_cast<quint64>(duration * MICROSECONDS_PER_SECOND);
+    if (durationMs > 0) {
+        metadata["mpris:length"] = static_cast<quint64>(durationMs * 1000);
     }
 
     // Add album art if available
@@ -209,95 +223,88 @@ auto DBusService::getMetadataForTrack(const QueueItem &item) const -> QVariantMa
 
 auto DBusService::metadata() const -> QVariantMap
 {
-    if (!m_mpdClient || m_mpdClient->queueModel()->m_queue.isEmpty())
+    if (!m_queue || m_queue->count() == 0)
         return {};
 
-    const auto &queue = m_mpdClient->queueModel()->m_queue;
+    const QVariantList queue = m_queue->queue();
+    int currentIndex = m_queue->currentIndex();
+    if (currentIndex < 0 || currentIndex >= queue.size())
+        return {};
 
-    // First, try to use currentSongId if available
-    int currentSongId = m_mpdClient->queueModel()->m_currentSongId;
-    for (const auto &item : queue) {
-        if (item.id == currentSongId) {
-            return getMetadataForTrack(item);
-        }
-    }
-
-    // Fallback: Match by current title/artist/album
-    QString currentTitle = m_mpdClient->title();
-    QString currentArtist = m_mpdClient->artist();
-    QString currentAlbum = m_mpdClient->album();
-
-    for (const auto &item : queue) {
-        if (item.title == currentTitle && item.artist == currentArtist && item.album == currentAlbum) {
-            return getMetadataForTrack(item);
-        }
-    }
-
-    return {};
+    return getMetadataForTrack(queue.at(currentIndex).toMap());
 }
 
 auto DBusService::volume() const -> double
 {
-    return m_mpdClient ? m_mpdClient->volume() / static_cast<double>(VOLUME_SCALE) : 0.0;
+    return m_player ? m_player->volume() : 0.0;
 }
 
 void DBusService::setVolume(double volume)
 {
-    if (m_mpdClient)
-        m_mpdClient->setVolume(static_cast<int>(volume * VOLUME_SCALE));
+    if (m_player)
+        m_player->setVolume(volume);
 }
 
 auto DBusService::position() const -> qlonglong
 {
-    return m_mpdClient ? m_mpdClient->elapsed() * MICROSECONDS_PER_SECOND : 0;
+    // MediaPlayerManager reports milliseconds; MPRIS wants microseconds
+    return m_player ? m_player->position() * 1000 : 0;
 }
 
 auto DBusService::playbackStatus() const -> QString
 {
-    if (!m_mpdClient)
+    if (!m_player)
         return "Stopped";
 
-    QString state = m_mpdClient->state();
-    if (state == "play")
+    switch (m_player->state()) {
+    case MediaPlayerManager::PlaybackState::Playing:
         return "Playing";
-    else if (state == "pause")
+    case MediaPlayerManager::PlaybackState::Paused:
         return "Paused";
-    else
+    case MediaPlayerManager::PlaybackState::Stopped:
+    default:
         return "Stopped";
+    }
 }
 
 void DBusService::setShuffle(bool shuffle)
 {
-    if (m_mpdClient)
-        m_mpdClient->setRandom(shuffle);
+    if (m_queue)
+        m_queue->setShuffle(shuffle);
+}
+
+auto DBusService::shuffle() const -> bool
+{
+    return m_queue ? m_queue->shuffle() : false;
 }
 
 auto DBusService::loopStatus() const -> QString
 {
-    if (!m_mpdClient)
+    if (!m_queue)
         return "None";
 
-    if (m_mpdClient->single())
+    switch (m_queue->loopMode()) {
+    case static_cast<int>(MediaPlayerManager::LoopMode::Track):
         return "Track";
-    else if (m_mpdClient->repeat())
+    case static_cast<int>(MediaPlayerManager::LoopMode::Queue):
         return "Playlist";
-    else
+    case static_cast<int>(MediaPlayerManager::LoopMode::Off):
+    default:
         return "None";
+    }
 }
 
 void DBusService::setLoopStatus(const QString &status)
 {
-    if (m_mpdClient) {
-        if (status == "None") {
-            m_mpdClient->setRepeat(false);
-            m_mpdClient->setSingle(false);
-        } else if (status == "Track") {
-            m_mpdClient->setRepeat(false);
-            m_mpdClient->setSingle(true);
-        } else if (status == "Playlist") {
-            m_mpdClient->setRepeat(true);
-            m_mpdClient->setSingle(false);
-        }
+    if (!m_queue)
+        return;
+
+    if (status == "Track") {
+        m_queue->setLoopMode(MediaPlayerManager::LoopMode::Track);
+    } else if (status == "Playlist") {
+        m_queue->setLoopMode(MediaPlayerManager::LoopMode::Queue);
+    } else {
+        m_queue->setLoopMode(MediaPlayerManager::LoopMode::Off);
     }
 }
 
@@ -308,49 +315,53 @@ void DBusService::quit()
 
 void DBusService::raise()
 {
-    if (m_mpdClient && m_mpdClient->window())
-        m_mpdClient->window()->show();
+    if (m_window) {
+        m_window->show();
+        m_window->raise();
+        m_window->requestActivate();
+    }
 }
 
 void DBusService::next()
 {
-    if (m_mpdClient)
-        m_mpdClient->next();
+    if (m_player)
+        m_player->next();
 }
 
 void DBusService::previous()
 {
-    if (m_mpdClient)
-        m_mpdClient->previous();
+    if (m_player)
+        m_player->previous();
 }
 
 void DBusService::pause()
 {
-    if (m_mpdClient)
-        m_mpdClient->pause();
+    if (m_player)
+        m_player->pause();
 }
 
 void DBusService::playPause()
 {
-    if (m_mpdClient) {
-        if (m_mpdClient->state() == "play") {
-            m_mpdClient->pause();
-        } else {
-            m_mpdClient->play();
-        }
+    if (!m_player)
+        return;
+
+    if (m_player->state() == MediaPlayerManager::PlaybackState::Playing) {
+        m_player->pause();
+    } else {
+        m_player->play();
     }
 }
 
 void DBusService::stop()
 {
-    if (m_mpdClient)
-        m_mpdClient->stop(); // MPD has a stop command
+    if (m_player)
+        m_player->stop();
 }
 
 void DBusService::play()
 {
-    if (m_mpdClient)
-        m_mpdClient->play();
+    if (m_player)
+        m_player->play();
 }
 
 void DBusService::setRate(double rate)
@@ -361,7 +372,7 @@ void DBusService::setRate(double rate)
 
 void DBusService::seek(double offset)
 {
-    if (!m_mpdClient) return;
+    if (!m_player) return;
 
     QVariantMap meta = metadata();
     qlonglong duration = 0;
@@ -379,14 +390,14 @@ void DBusService::seek(double offset)
         return;
     }
 
-    double newPosSec = static_cast<double>(newPosition) / MICROSECONDS_PER_SECOND;
-    m_mpdClient->seekTo(newPosSec);
+    // Convert microseconds back to milliseconds for the player
+    m_player->seek(newPosition / 1000);
     emit seeked(newPosition);
 }
 
 void DBusService::setPosition(const QString &trackId, double position)
 {
-    if (!m_mpdClient) return;
+    if (!m_player) return;
 
     QVariantMap meta = metadata();
     if (meta.contains("mpris:trackid")) {
@@ -407,46 +418,47 @@ void DBusService::setPosition(const QString &trackId, double position)
         newPosition = duration;
     }
 
-    double newPosSec = static_cast<double>(newPosition) / MICROSECONDS_PER_SECOND;
-    m_mpdClient->seekTo(newPosSec);
+    m_player->seek(newPosition / 1000);
     emit seeked(newPosition);
 }
 
 void DBusService::openUri(const QString &uri)
 {
-    if (m_mpdClient)
-        m_mpdClient->playTrack(uri);
+    if (!m_queue) return;
+
+    QVariantMap item;
+    item["url"] = uri;
+    item["title"] = QUrl(uri).fileName();
+    m_queue->addToQueue(QUrl(uri), item);
 }
 
 // Track List interface implementation
 auto DBusService::tracks() const -> QList<QDBusObjectPath>
 {
     QList<QDBusObjectPath> trackList;
-    if (!m_mpdClient)
+    if (!m_queue)
         return trackList;
 
-    // Get the current queue from MPD
-    QList<QueueItem> queue = m_mpdClient->queueModel()->m_queue;
-    
-    for (const auto &item : queue) {
-        QString trackId = createTrackId(item.uri);
-        trackList.append(QDBusObjectPath(trackId));
+    const QVariantList queue = m_queue->queue();
+    for (const QVariant &v : queue) {
+        QString uri = v.toMap().value("url").toString();
+        trackList.append(QDBusObjectPath(createTrackId(uri)));
     }
-    
+
     return trackList;
 }
 
 auto DBusService::getTracksMetadata(const QList<QDBusObjectPath> &trackIds) const -> QList<QVariantMap>
 {
     QList<QVariantMap> result;
-    if (!m_mpdClient)
+    if (!m_queue)
         return result;
 
+    const QVariantList queue = m_queue->queue();
     for (const auto &trackId : trackIds) {
         int position = trackIdToPosition(trackId.path());
-        if (position != -1) {
-            const auto &item = m_mpdClient->queueModel()->m_queue.at(position);
-            result.append(getMetadataForTrack(item));
+        if (position != -1 && position < queue.size()) {
+            result.append(getMetadataForTrack(queue.at(position).toMap()));
         } else {
             result.append(QVariantMap());
         }
@@ -456,28 +468,26 @@ auto DBusService::getTracksMetadata(const QList<QDBusObjectPath> &trackIds) cons
 
 void DBusService::addTrack(const QString &uri, const QDBusObjectPath &afterTrack, bool setAsCurrent)
 {
-    if (!m_mpdClient)
+    if (!m_queue)
         return;
 
-    // Add track to MPD queue
-    m_mpdClient->addTrack(uri);
-    
+    QVariantMap item;
+    item["url"] = uri;
+    item["title"] = QUrl(uri).fileName();
+    m_queue->addToQueue(QUrl(uri), item);
+
     QString trackId = createTrackId(uri);
     QDBusObjectPath newTrack(trackId);
-    
+
     // Emit TrackAdded signal
     emit TrackAdded(newTrack, afterTrack);
-    
-    // Refresh the queue to get updated track list
-    m_mpdClient->refreshQueue();
-    
-    // If setAsCurrent is true, play the track
+
+    // If setAsCurrent is true, play the newly added track
     if (setAsCurrent) {
-        // Find the newly added track and play it
-        QList<QueueItem> queue = m_mpdClient->queueModel()->m_queue;
-        for (const auto &item : queue) {
-            if (item.uri == uri) {
-                m_mpdClient->playQueueId(item.id);
+        const QVariantList queue = m_queue->queue();
+        for (int i = 0; i < queue.size(); ++i) {
+            if (queue[i].toMap().value("url").toString() == uri) {
+                m_queue->playQueueIndex(i);
                 break;
             }
         }
@@ -486,22 +496,21 @@ void DBusService::addTrack(const QString &uri, const QDBusObjectPath &afterTrack
 
 void DBusService::removeTrack(const QDBusObjectPath &trackId)
 {
-    if (!m_mpdClient)
+    if (!m_queue)
         return;
 
     QString uri = uriFromTrackId(trackId.path());
-    if (!uri.isEmpty()) {
-        // Find the track in the queue and remove it
-        QList<QueueItem> queue = m_mpdClient->queueModel()->m_queue;
-        for (const auto &item : queue) {
-            if (item.uri == uri) {
-                m_mpdClient->removeId(item.id);
-                emit TrackRemoved(trackId);
-                m_trackIdToUri.remove(trackId.path());
-                m_uriToTrackId.remove(uri);
-                m_mpdClient->refreshQueue();
-                break;
-            }
+    if (uri.isEmpty())
+        return;
+
+    const QVariantList queue = m_queue->queue();
+    for (int i = 0; i < queue.size(); ++i) {
+        if (queue[i].toMap().value("url").toString() == uri) {
+            m_queue->removeFromQueue(i);
+            emit TrackRemoved(trackId);
+            m_trackIdToUri.remove(trackId.path());
+            m_uriToTrackId.remove(uri);
+            break;
         }
     }
 }
@@ -518,9 +527,19 @@ void DBusService::goPrevious()
 
 void DBusService::goTo(const QDBusObjectPath &trackId)
 {
+    if (!m_queue)
+        return;
+
     QString uri = uriFromTrackId(trackId.path());
-    if (!uri.isEmpty()) {
-        m_mpdClient->playTrack(uri);
+    if (uri.isEmpty())
+        return;
+
+    const QVariantList queue = m_queue->queue();
+    for (int i = 0; i < queue.size(); ++i) {
+        if (queue[i].toMap().value("url").toString() == uri) {
+            m_queue->playQueueIndex(i);
+            return;
+        }
     }
 }
 
@@ -550,12 +569,12 @@ auto DBusService::uriFromTrackId(const QString &trackId) const -> QString
 auto DBusService::trackIdToPosition(const QString &trackId) const -> int
 {
     QString uri = uriFromTrackId(trackId);
-    if (uri.isEmpty())
+    if (uri.isEmpty() || !m_queue)
         return -1;
 
-    QList<QueueItem> queue = m_mpdClient->queueModel()->m_queue;
+    const QVariantList queue = m_queue->queue();
     for (int i = 0; i < queue.size(); ++i) {
-        if (queue[i].uri == uri) {
+        if (queue[i].toMap().value("url").toString() == uri) {
             return i;
         }
     }
@@ -564,14 +583,14 @@ auto DBusService::trackIdToPosition(const QString &trackId) const -> int
 
 auto DBusService::positionToTrackId(int position) const -> QString
 {
-    if (!m_mpdClient || position < 0)
+    if (!m_queue || position < 0)
         return {};
-    
-    QList<QueueItem> queue = m_mpdClient->queueModel()->m_queue;
+
+    const QVariantList queue = m_queue->queue();
     if (position >= queue.size())
         return {};
 
-    QString uri = queue[position].uri;
+    QString uri = queue[position].toMap().value("url").toString();
     if (m_uriToTrackId.contains(uri))
         return m_uriToTrackId.value(uri);
 
@@ -580,7 +599,9 @@ auto DBusService::positionToTrackId(int position) const -> QString
 
 auto DBusService::playlistCount() const -> quint32
 {
-    return m_mpdClient ? m_mpdClient->playlists().count() : 0;
+    if (!m_playlists)
+        return 0;
+    return static_cast<quint32>(m_playlists->getAllPlaylists().count());
 }
 
 auto DBusService::orderings() const -> QStringList
@@ -590,41 +611,48 @@ auto DBusService::orderings() const -> QStringList
 
 auto DBusService::activePlaylist() const -> MprisActivePlaylist
 {
-    // MPD doesn't have a concept of a persistent "active" playlist object,
-    // it just has the current queue.
+    // No persistent "active" playlist concept; the current queue is not a playlist object.
     return {.valid=false, .playlist={.id=QDBusObjectPath("/"), .name="", .iconUri=""}};
 }
 
 void DBusService::activatePlaylist(const QDBusObjectPath &playlistId)
 {
-    if (!m_mpdClient) return;
+    if (!m_playlists || !m_queue) return;
     QString name = decodePlaylistId(playlistId);
-    if (!name.isEmpty()) {
-        m_mpdClient->clearQueue();
-        m_mpdClient->loadPlaylist(name);
-        m_mpdClient->play();
+    if (name.isEmpty()) return;
+
+    auto playlist = m_playlists->getPlaylistByName(name);
+    if (playlist) {
+        m_playlists->loadPlaylistToQueue(playlist->id);
+        play();
     }
 }
 
 auto DBusService::getPlaylists(quint32 index, quint32 maxCount, const QString &order, bool reverseOrder) -> QList<MprisPlaylist>
 {
-    if (!m_mpdClient) return {};
+    QList<MprisPlaylist> result;
+    if (!m_playlists) return result;
 
-    QStringList playlists = m_mpdClient->playlists();
+    QStringList names;
+    const QVariantList playlists = m_playlists->getAllPlaylists();
+    for (const QVariant &v : playlists) {
+        names.append(v.toMap().value("name").toString());
+    }
+
     if (order == "Alphabetical") {
-        playlists.sort(Qt::CaseInsensitive);
+        names.sort(Qt::CaseInsensitive);
     }
     if (reverseOrder) {
-        std::ranges::reverse(playlists);
+        std::ranges::reverse(names);
     }
 
-    if (std::cmp_greater_equal(index ,playlists.size())) return {};
+    if (std::cmp_greater_equal(index, names.size())) return result;
 
-    int count = (maxCount == 0) ? static_cast<int>(playlists.size() - index) : std::min(static_cast<int>(maxCount), static_cast<int>(playlists.size() - index));
-    
-    QList<MprisPlaylist> result;
+    int count = (maxCount == 0) ? static_cast<int>(names.size() - index)
+                                : std::min(static_cast<int>(maxCount), static_cast<int>(names.size() - index));
+
     for (int i = 0; i < count; ++i) {
-        QString name = playlists[index + i];
+        QString name = names[index + i];
         result.append({.id=QDBusObjectPath(encodePlaylistId(name)), .name=name, .iconUri=""});
     }
     return result;
@@ -632,10 +660,6 @@ auto DBusService::getPlaylists(quint32 index, quint32 maxCount, const QString &o
 
 void DBusService::broadcastProperties()
 {
-    if (!m_mpdClient) {
-        return;
-    }
-
     // KISS: Only broadcast properties that actually change infrequently.
     // Per MPRIS spec, Position should NOT be broadcasted as it changes continuously.
     QVariantMap changedProperties;
@@ -644,6 +668,8 @@ void DBusService::broadcastProperties()
     changedProperties["Volume"] = volume();
     changedProperties["LoopStatus"] = loopStatus();
     changedProperties["Shuffle"] = shuffle();
+    changedProperties["CanGoNext"] = canGoNext();
+    changedProperties["CanGoPrevious"] = canGoPrevious();
 
     // Manually emit org.freedesktop.DBus.Properties.PropertiesChanged
     QDBusMessage msg = QDBusMessage::createSignal(
@@ -714,7 +740,7 @@ MprisTrackListAdaptor::MprisTrackListAdaptor(DBusService *parent) : QDBusAbstrac
     connect(parent, &DBusService::TrackMetadataChanged, this, &MprisTrackListAdaptor::TrackMetadataChanged);
 }
 
-auto MprisTrackListAdaptor::tracks() const -> QList<QDBusObjectPath> { 
+auto MprisTrackListAdaptor::tracks() const -> QList<QDBusObjectPath> {
     return m_service->tracks();
 }
 
@@ -724,16 +750,16 @@ auto MprisTrackListAdaptor::GetTracksMetadata(const QList<QDBusObjectPath> &trac
     return m_service->getTracksMetadata(trackIds);
 }
 
-void MprisTrackListAdaptor::AddTrack(const QString &uri, const QDBusObjectPath &afterTrack, bool setAsCurrent) { 
-    m_service->addTrack(uri, afterTrack, setAsCurrent); 
+void MprisTrackListAdaptor::AddTrack(const QString &uri, const QDBusObjectPath &afterTrack, bool setAsCurrent) {
+    m_service->addTrack(uri, afterTrack, setAsCurrent);
 }
 
-void MprisTrackListAdaptor::RemoveTrack(const QDBusObjectPath &trackId) { 
-    m_service->removeTrack(trackId); 
+void MprisTrackListAdaptor::RemoveTrack(const QDBusObjectPath &trackId) {
+    m_service->removeTrack(trackId);
 }
 
-void MprisTrackListAdaptor::GoTo(const QDBusObjectPath &trackId) { 
-    m_service->goTo(trackId); 
+void MprisTrackListAdaptor::GoTo(const QDBusObjectPath &trackId) {
+    m_service->goTo(trackId);
 }
 
 void MprisTrackListAdaptor::GoNext() { m_service->goNext(); }

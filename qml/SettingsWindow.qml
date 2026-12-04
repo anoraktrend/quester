@@ -3,13 +3,14 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 import QtQuick.Window
-import Quester 1.0
+import net.helltop.quester 1.0
 import net.helltop.quester
 import org.kde.kirigami as Kirigami
 
 Window {
     property int defaultTab: 0
     property string lastfmAuthToken: ""
+    property var transitionSettings: null
 
     // Store initial values for cancel functionality
     property var initialValues: ({})
@@ -29,12 +30,9 @@ Window {
     function storeInitialValues() {
         initialValues = {
             // General settings
-            "sortMode": mpdClient.sortMode,
-            "consume": mpdClient.consume,
-            "mpdHost": mpdClient.mpdHost,
-            "mpdPort": mpdClient.mpdPort,
-            "listenBrainzUsername": mpdClient.listenBrainzUsername,
-            "listenBrainzToken": mpdClient.listenBrainzToken,
+            "watchDirectories": settings.value("library/watchDirectories"),
+            "shuffleAlgorithm": QueueManager.shuffleAlgorithm,
+            "albumInterleaveMaxRun": QueueManager.albumInterleaveMaxRun,
             // Visualizer settings
             "visualizerMode": visualizerView.settings.visualizerMode,
             "visualizerStyle": visualizerView.settings.visualizerStyle,
@@ -42,18 +40,20 @@ Window {
             "visualizerBarGap": visualizerView.settings.visualizerBarGap,
             "visualizerBarOpacity": visualizerView.settings.visualizerBarOpacity,
             "visualizerGradient": visualizerView.settings.visualizerGradient,
-            // (projectM settings removed)
+            "debugInstantQueueVisualizerTransition": transitionSettings
+                                                         ? transitionSettings.debugInstantQueueVisualizerTransition : false,
+            "debugQueueVisualizerDurationFactor": transitionSettings
+                                                      ? transitionSettings.debugQueueVisualizerDurationFactor : 1.0,
         };
     }
 
     function restoreInitialValues() {
         // General settings
-        mpdClient.sortMode = initialValues.sortMode;
-        mpdClient.consume = initialValues.consume;
-        mpdClient.mpdHost = initialValues.mpdHost;
-        mpdClient.mpdPort = initialValues.mpdPort;
-        mpdClient.listenBrainzUsername = initialValues.listenBrainzUsername;
-        mpdClient.listenBrainzToken = initialValues.listenBrainzToken;
+        if (initialValues.watchDirectories) {
+            settings.setValue("library/watchDirectories", initialValues.watchDirectories);
+        }
+        QueueManager.setShuffleAlgorithm(initialValues.shuffleAlgorithm);
+        QueueManager.setAlbumInterleaveMaxRun(initialValues.albumInterleaveMaxRun);
         // Visualizer settings
         visualizerView.settings.visualizerMode = initialValues.visualizerMode;
         visualizerView.settings.visualizerStyle = initialValues.visualizerStyle;
@@ -61,11 +61,29 @@ Window {
         visualizerView.settings.visualizerBarGap = initialValues.visualizerBarGap;
         visualizerView.settings.visualizerBarOpacity = initialValues.visualizerBarOpacity;
         visualizerView.settings.visualizerGradient = initialValues.visualizerGradient;
+        if (transitionSettings) {
+            transitionSettings.debugInstantQueueVisualizerTransition =
+                initialValues.debugInstantQueueVisualizerTransition;
+            transitionSettings.debugQueueVisualizerDurationFactor =
+                initialValues.debugQueueVisualizerDurationFactor;
+        }
         // (projectM settings removed)
     }
 
     Settings {
         id: settings
+    }
+
+    // QSettings may return a single string when only one directory is stored
+    property var watchDirs: {
+        var d = settings.value("library/watchDirectories")
+        if (!d)
+            d = []
+        else if (!Array.isArray(d))
+            d = [d]
+        if (d.length === 0)
+            d = [defaultMusicDir]
+        return d
     }
 
     ColumnLayout {
@@ -85,6 +103,10 @@ Window {
                 text: qsTr("Visualizer")
             }
 
+            TabButton {
+                text: qsTr("Shuffle")
+            }
+
         }
 
         StackLayout {
@@ -94,64 +116,24 @@ Window {
 
             // General Tab
             Kirigami.FormLayout {
+                width: parent.width
+
                 Kirigami.Heading {
                     level: 4
-                    text: qsTr("MPD / Mopidy Connection")
+                    text: qsTr("Library Settings")
                 }
 
-                TextField {
-                    id: mpdHostField
-                    Kirigami.FormData.label: qsTr("Host:")
-                    text: mpdClient.mpdHost
-                    onEditingFinished: mpdClient.mpdHost = text
-                }
-
-                SpinBox {
-                    id: mpdPortField
-                    Kirigami.FormData.label: qsTr("Port:")
-                    from: 1
-                    to: 65535
-                    editable: true
-                    value: mpdClient.mpdPort
-                    onValueModified: mpdClient.mpdPort = value
-                }
-
-                Kirigami.Separator {
+                Label {
+                    Kirigami.FormData.label: qsTr("Music folders:")
+                    text: watchDirs.join("; ")
+                    wrapMode: Text.Wrap
                     Layout.fillWidth: true
                 }
 
-                Kirigami.Heading {
-                    level: 4
-                    text: qsTr("Sort Library By:")
-                }
-
-                RadioButton {
-                    text: qsTr("Artist")
-                    checked: mpdClient.sortMode === MpdClient.Artist
-                    onClicked: mpdClient.sortMode = MpdClient.Artist
-                }
-
-                RadioButton {
-                    text: qsTr("Album")
-                    checked: mpdClient.sortMode === MpdClient.Album
-                    onClicked: mpdClient.sortMode = MpdClient.Album
-                }
-
-                RadioButton {
-                    text: qsTr("Artist & Year")
-                    checked: mpdClient.sortMode === MpdClient.ArtistYear
-                    onClicked: mpdClient.sortMode = MpdClient.ArtistYear
-                }
-
-                CheckBox {
-                    text: qsTr("Consume Mode")
-                    checked: mpdClient.consume
-                    onClicked: mpdClient.consume = checked
-                }
-
                 Button {
-                    text: qsTr("Refresh Library")
-                    onClicked: mpdClient.refreshLibrary()
+                    Kirigami.FormData.label: " "
+                    text: qsTr("Rescan Library")
+                    onClicked: libraryScanner.rescanAll()
                 }
 
                 Kirigami.Separator {
@@ -167,16 +149,16 @@ Window {
                     id: listenbrainzUsernameField
 
                     placeholderText: qsTr("ListenBrainz Username")
-                    text: mpdClient.listenBrainzUsername
-                    onTextChanged: mpdClient.listenBrainzUsername = text
+                    text: StatisticsManager.listenBrainzUsername
+                    onTextChanged: StatisticsManager.listenBrainzUsername = text
                 }
 
                 TextField {
                     id: listenbrainzTokenField
 
                     placeholderText: qsTr("ListenBrainz Token")
-                    text: mpdClient.listenBrainzToken
-                    onTextChanged: mpdClient.listenBrainzToken = text
+                    text: StatisticsManager.listenBrainzToken
+                    onTextChanged: StatisticsManager.listenBrainzToken = text
                     echoMode: TextField.Password
                 }
 
@@ -184,9 +166,8 @@ Window {
                     text: qsTr("Connect ListenBrainz Account")
                     onClicked: {
                         if (listenbrainzUsernameField.text && listenbrainzTokenField.text) {
-                            mpdClient.listenBrainzUsername = listenbrainzUsernameField.text;
-                            mpdClient.listenBrainzToken = listenbrainzTokenField.text;
-                            mpdClient.statistics.validateListenBrainzCredentials();
+                            StatisticsManager.setListenBrainzCredentials(listenbrainzTokenField.text, listenbrainzUsernameField.text);
+                            StatisticsManager.validateListenBrainzCredentials();
                         }
                     }
                 }
@@ -202,14 +183,14 @@ Window {
 
                 Button {
                     text: qsTr("Authenticate Last.fm")
-                    onClicked: mpdClient.statistics.startLastfmAuth()
-                    visible: !mpdClient.statistics.lastfmCredentialsValid
+                    onClicked: StatisticsManager.startLastfmAuth()
+                    visible: !StatisticsManager.lastfmCredentialsValid
                 }
 
                 Button {
                     text: qsTr("Deauthenticate Last.fm")
-                    onClicked: mpdClient.statistics.setLastfmCredentials("", "", "")
-                    visible: mpdClient.statistics.lastfmCredentialsValid
+                    onClicked: StatisticsManager.setLastfmCredentials("", "", "")
+                    visible: StatisticsManager.lastfmCredentialsValid
                 }
 
             }
@@ -218,6 +199,7 @@ Window {
             ScrollView {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
+                clip: true
                 Kirigami.FormLayout {
                     width: parent.width
 
@@ -289,6 +271,166 @@ Window {
                         onValueChanged: visualizerView.settings.visualizerBarOpacity = value
                     }
 
+                    Kirigami.Separator {
+                        Layout.fillWidth: true
+                        visible: debugBuild
+                    }
+
+                    Kirigami.Heading {
+                        level: 4
+                        text: qsTr("Debug Animation Overrides")
+                        visible: debugBuild
+                    }
+
+                    CheckBox {
+                        Kirigami.FormData.label: qsTr("Queue / visualizer:")
+                        text: qsTr("Switch instantly")
+                        checked: transitionSettings
+                                 ? transitionSettings.debugInstantQueueVisualizerTransition : false
+                        visible: debugBuild
+                        onToggled: {
+                            if (transitionSettings)
+                                transitionSettings.debugInstantQueueVisualizerTransition = checked
+                        }
+                    }
+
+                    Label {
+                        text: qsTr("Local duration scale:")
+                        visible: debugBuild
+                    }
+
+                    Slider {
+                        from: 0.25
+                        to: 3.0
+                        stepSize: 0.25
+                        snapMode: Slider.SnapAlways
+                        value: transitionSettings
+                               ? transitionSettings.debugQueueVisualizerDurationFactor : 1.0
+                        visible: debugBuild
+                        onMoved: {
+                            if (transitionSettings)
+                                transitionSettings.debugQueueVisualizerDurationFactor = value
+                        }
+                    }
+
+                    Label {
+                        Layout.fillWidth: true
+                        wrapMode: Text.Wrap
+                        text: qsTr("Scales only this transition after the KDE animation speed is applied.")
+                        visible: debugBuild
+                    }
+
+                }
+            }
+
+            ScrollView {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                clip: true
+                Kirigami.FormLayout {
+                    width: parent.width
+
+                    Kirigami.Heading {
+                        level: 4
+                        text: qsTr("Musical Shuffle")
+                    }
+
+                    ComboBox {
+                        Kirigami.FormData.label: qsTr("Shuffle algorithm:")
+                        model: [
+                            qsTr("Spotify-style dither"),
+                            qsTr("Pure random"),
+                            qsTr("Album interleave"),
+                            qsTr("GIST musical")
+                        ]
+                        currentIndex: QueueManager.shuffleAlgorithm
+                        onActivated: QueueManager.setShuffleAlgorithm(currentIndex)
+                    }
+
+                    Label {
+                        Layout.fillWidth: true
+                        wrapMode: Text.Wrap
+                        text: {
+                            switch (QueueManager.shuffleAlgorithm) {
+                            case 1:
+                                return qsTr("Pure random produces a uniformly shuffled track order.")
+                            case 2:
+                                return qsTr("Album interleave creates randomly sized runs up to the configured limit, switching albums whenever possible.")
+                            case 3:
+                                return qsTr("GIST compares audio features to create a musically informed order. Tracks without analyzed features use Spotify-style dither.")
+                            default:
+                                return qsTr("Spotify-style dither spreads artist and album groups with randomized spacing.")
+                            }
+                        }
+                    }
+
+                    SpinBox {
+                        Kirigami.FormData.label: qsTr("Album run limit:")
+                        from: 1
+                        to: 2147483647
+                        editable: true
+                        value: QueueManager.albumInterleaveMaxRun
+                        visible: QueueManager.shuffleAlgorithm === 2
+                        onValueModified: QueueManager.setAlbumInterleaveMaxRun(value)
+                    }
+
+                    Label {
+                        Layout.fillWidth: true
+                        wrapMode: Text.Wrap
+                        visible: QueueManager.shuffleAlgorithm === 2
+                        text: QueueManager.albumInterleaveMaxRun === 1
+                              ? qsTr("Album runs contain one track. Other albums are interleaved whenever possible.")
+                              : qsTr("Each album run randomly contains 1 to %1 tracks. Other albums are interleaved whenever possible.").arg(QueueManager.albumInterleaveMaxRun)
+                    }
+
+                    Button {
+                        Kirigami.FormData.label: " "
+                        text: QueueManager.gistScanInProgress
+                              ? qsTr("Analyzing library…")
+                              : qsTr("Scan library for GIST features")
+                        enabled: !QueueManager.gistScanInProgress
+                        onClicked: QueueManager.scanGistFeatures()
+                    }
+
+                    ProgressBar {
+                        Layout.fillWidth: true
+                        visible: QueueManager.gistScanInProgress && QueueManager.gistScanTotal > 0
+                        from: 0
+                        to: Math.max(1, QueueManager.gistScanTotal)
+                        value: QueueManager.gistScanCompleted
+                    }
+
+                    Label {
+                        Layout.fillWidth: true
+                        wrapMode: Text.Wrap
+                        text: QueueManager.gistScanInProgress
+                              ? (QueueManager.gistScanTotal > 0
+                                 ? qsTr("Scanned %1 of %2 tracks.").arg(QueueManager.gistScanCompleted).arg(QueueManager.gistScanTotal)
+                                 : qsTr("Audio analysis is running in the background."))
+                              : qsTr("Run this scan once to analyze local library tracks. Results are saved and reused for future shuffles.")
+                    }
+
+                    Kirigami.Separator {
+                        Layout.fillWidth: true
+                    }
+
+                    Kirigami.Heading {
+                        level: 4
+                        text: qsTr("Queue")
+                    }
+
+                    Button {
+                        Kirigami.FormData.label: " "
+                        text: qsTr("Clear Queue")
+                        enabled: QueueManager.count > 0
+                        onClicked: QueueManager.clearQueue()
+                    }
+
+                    Label {
+                        Layout.fillWidth: true
+                        wrapMode: Text.Wrap
+                        text: qsTr("Remove all queued tracks and stop playback.")
+                    }
                 }
             }
 

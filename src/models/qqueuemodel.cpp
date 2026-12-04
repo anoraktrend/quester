@@ -2,12 +2,28 @@
 #include "queuemanager.h"
 #include <QDebug>
 
+QQueueModel::QQueueModel(QObject *parent)
+    : QAbstractListModel(parent)
+    , m_queueManager(nullptr)
+{
+}
+
 QQueueModel::QQueueModel(QueueManager *queueManager, QObject *parent)
     : QAbstractListModel(parent)
     , m_queueManager(queueManager)
 {
     connect(m_queueManager, &QueueManager::queueChanged, this, &QQueueModel::onQueueChanged);
     connect(m_queueManager, &QueueManager::currentIndexChanged, this, &QQueueModel::onCurrentIndexChanged);
+}
+
+int QQueueModel::firstIndexOfSection(const QString &album) const
+{
+    const QVariantList queue = m_queueManager->queue();
+    for (int i = 0; i < queue.size(); ++i) {
+        if (queue.at(i).toMap().value("album").toString() == album)
+            return i;
+    }
+    return -1;
 }
 
 int QQueueModel::rowCount(const QModelIndex &parent) const
@@ -72,11 +88,18 @@ QVariantMap QQueueModel::get(int row) const
 
     QVariantMap item = m_queueManager->queue().value(row).toMap();
     item["isCurrent"] = (row == m_queueManager->currentIndex());
+    if (!item.contains("album"))
+        item["album"] = QString();
+    if (!item.contains("artist"))
+        item["artist"] = QString();
+    if (!item.contains("coverArtPath"))
+        item["coverArtPath"] = QString();
     return item;
 }
 
 void QQueueModel::onQueueChanged()
 {
+    qDebug() << "QQueueModel::onQueueChanged rowCount:" << m_queueManager->count();
     beginResetModel();
     endResetModel();
     emit countChanged();

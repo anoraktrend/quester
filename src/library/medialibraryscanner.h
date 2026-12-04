@@ -2,13 +2,13 @@
 #define MEDIALIBRARYSCANNER_H
 
 #include <QObject>
-#include <QThread>
+#include <QFuture>
+#include <QSqlDatabase>
+#include <QSqlQuery>
 #include <QDir>
 #include <QFileInfo>
-#include <QVector>
 #include <QStringList>
 #include <QMutex>
-#include <QWaitCondition>
 #include <QTimer>
 #include <QSet>
 #include <atomic>
@@ -17,6 +17,7 @@
 
 #include "librarydatabase.h"
 #include "trackmetadata.h"
+#include "coverartprovider.h"
 
 class KDirWatch;
 
@@ -24,7 +25,7 @@ class MediaLibraryScanner : public QObject
 {
     Q_OBJECT
 public:
-    explicit MediaLibraryScanner(LibraryDatabase *database, QObject *parent = nullptr);
+    explicit MediaLibraryScanner(LibraryDatabase *database, CoverArtProvider *coverArtProvider, QObject *parent = nullptr);
     ~MediaLibraryScanner() override;
 
     struct ScanResult {
@@ -37,10 +38,10 @@ public:
     };
 
     // Start scanning directories
-    void scanDirectories(const QStringList &directories);
+    Q_INVOKABLE void scanDirectories(const QStringList &directories);
 
     // Scan a single directory (non-recursive, for manual refresh)
-    void scanDirectory(const QString &directory, bool recursive = true);
+    Q_INVOKABLE void scanDirectory(const QString &directory, bool recursive = true);
 
     // Cancel ongoing scan
     void cancel();
@@ -49,7 +50,7 @@ public:
     bool isScanning() const;
 
     // Force rescan all watched directories
-    void rescanAll();
+    Q_INVOKABLE void rescanAll();
 
     // Get watched directories
     QStringList watchedDirectories() const;
@@ -73,15 +74,28 @@ Q_SIGNALS:
     void fileRemoved(const QString &filePath);
     void fileError(const QString &filePath, const QString &error);
     void directoryError(const QString &directory, const QString &error);
+    void trackAdded(qint64 trackId, const QVariantMap &track);
+    void trackUpdated(qint64 trackId, const QVariantMap &track);
 
 private:
-    void processDirectory(const QString &directory, bool recursive);
+    void processDirectory(const QString &directory, bool recursive, ScanResult &result, QSqlDatabase &db);
     void processFile(const QString &filePath, LibraryDatabase::Track &track);
     bool shouldProcessFile(const QFileInfo &info) const;
     QString getRelativePath(const QString &filePath, const QString &baseDir) const;
 
+    // Internal scan implementation (called from worker thread)
+    void scanDirectoriesImpl(const QStringList &directories);
+    void scanDirectoryImpl(const QString &directory, bool recursive);
+
+    // Create a separate database connection for background scanning
+    QSqlDatabase createBackgroundConnection();
+
+    // Upsert track using a specific database connection (for background scanning)
+    std::optional<qint64> upsertTrackWithConnection(QSqlDatabase &db, const LibraryDatabase::Track &track);
+
     LibraryDatabase *m_database;
     TrackMetadata m_metadataExtractor;
+    CoverArtProvider *m_coverArtProvider = nullptr;
 
     KDirWatch *m_dirWatch = nullptr;
 
@@ -91,8 +105,7 @@ private:
     std::atomic<bool> m_cancelRequested{false};
     std::atomic<bool> m_scanning{false};
 
-    QThread m_workerThread;
-    std::function<void()> m_scanTask;
+    QFuture<void> m_scanFuture;
 
     // Debounce timer for file system events
     QTimer *m_debounceTimer = nullptr;

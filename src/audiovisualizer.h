@@ -124,6 +124,7 @@ private:
     
     // State
     uint32_t m_target_id = PW_ID_ANY;
+    uint32_t m_fallback_id = PW_ID_ANY; // First Audio/Sink node, used if Quester's node isn't found
     std::atomic<bool> m_quit{false};
 };
 #endif

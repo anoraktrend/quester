@@ -1,5 +1,4 @@
 #include "statistics.h"
-#include "quester.h"
 #include <QSqlDatabase>
 #include <QMutex>
 #include <QStandardPaths>
@@ -19,15 +18,36 @@
 #include <QNetworkAccessManager>
 #include <QXmlStreamReader>
 #include <QUrl>
+#include <QUrlQuery>
 #include <QNetworkRequest>
 #include <QNetworkReply>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QJsonArray>
+#include <QRegularExpression>
+#include <QFile>
+#include <memory>
+#include <functional>
 #include <algorithm>
 
 const QString LASTFM_API_KEY = "5b184bbfb5f3d1ac3a4955a6676d7dc3";
 const QString LASTFM_SECRET = "cc7e582cd3e1f5e79c0e9098fbc019ff";
+
+// Album cover cache path (mirrors the historical covers/ layout so existing
+// caches keep working). Prefers the MusicBrainz id when available.
+static QString coverCachePath(const QString &artist, const QString &album, const QString &mbid = QString())
+{
+    QString cacheDir = QStandardPaths::writableLocation(QStandardPaths::CacheLocation) + "/covers/";
+    QDir dir(cacheDir);
+    if (!dir.exists()) {
+        dir.mkpath(".");
+    }
+    if (!mbid.isEmpty()) {
+        return cacheDir + mbid + ".jpg";
+    }
+    QByteArray hashName = QCryptographicHash::hash((artist + album).toUtf8(), QCryptographicHash::Md5).toHex();
+    return cacheDir + hashName + ".jpg";
+}
 
 StatisticsManager::StatisticsManager(QObject *parent) : QObject(parent), m_nam(new QNetworkAccessManager(this))
 {
@@ -486,7 +506,7 @@ auto StatisticsManager::generateWrappedImage(const QString &period) -> QString
                 QRect tileRect(50 + i * (tileW + gap), y, tileW, tileH);
 
                 // Try to load cached art
-                QString artPath = MpdClient::getCachePath(artistName, albumName);
+                QString artPath = coverCachePath(artistName, albumName);
                 QImage art(artPath);
 
                 if (!art.isNull()) {
@@ -739,6 +759,234 @@ auto StatisticsManager::artistImageUrl(const QString &artist) -> QString
     if (QFile::exists(path))
         return QStringLiteral("file://") + path;
     return {};
+}
+
+QString StatisticsManager::getArtistImageCachePath(const QString &artistName) const
+{
+    QString cacheDir = QStandardPaths::writableLocation(QStandardPaths::CacheLocation) + "/artist_images/";
+    QDir dir(cacheDir);
+    if (!dir.exists()) {
+        dir.mkpath(".");
+    }
+    QByteArray hashName = QCryptographicHash::hash(artistName.toUtf8(), QCryptographicHash::Md5).toHex();
+    return cacheDir + hashName + ".jpg";
+}
+
+QString StatisticsManager::albumArtUrl(const QString &artist, const QString &album)
+{
+    if (artist.isEmpty() || album.isEmpty())
+        return {};
+    QString path = coverCachePath(artist, album);
+    if (QFile::exists(path))
+        return QStringLiteral("file://") + path;
+    return {};
+}
+
+void StatisticsManager::fetchArtistImage(const QString &artistName, const QJSValue &callback)
+{
+    if (artistName.isEmpty() || artistName == "Unknown Artist" || !callback.isCallable())
+        return;
+
+    QString cachePath = getArtistImageCachePath(artistName);
+
+    // Serve from cache when available
+    if (QFile::exists(cachePath)) {
+        QJSValueList args;
+        args << (QStringLiteral("file://") + cachePath);
+        callback.call(args);
+        return;
+    }
+
+    // Save image (square center-crop) and invoke the callback
+    auto saveImageAndCallback = [cachePath, callback](const QByteArray &imageData) -> bool {
+        if (imageData.size() < 1024) {
+            return false;
+        }
+
+        QImage originalImage;
+        if (!originalImage.loadFromData(imageData)) {
+            qWarning() << "Failed to load artist image data";
+            return false;
+        }
+
+        QImage squareImage;
+        const int width = originalImage.width();
+        const int height = originalImage.height();
+
+        if (width != height) {
+            const int size = qMin(width, height);
+            const int x = (width - size) / 2;
+            const int y = (height - size) / 2;
+            squareImage = originalImage.copy(x, y, size, size);
+        } else {
+            squareImage = originalImage;
+        }
+
+        QFile file(cachePath);
+        if (!file.open(QIODevice::WriteOnly)) {
+            qWarning() << "Failed to save artist image to cache:" << cachePath;
+            return false;
+        }
+        if (squareImage.save(&file, "JPG", 90)) {
+            file.close();
+            QJSValueList args;
+            args << (QStringLiteral("file://") + cachePath);
+            callback.call(args);
+            return true;
+        }
+        qWarning() << "Failed to save cropped artist image";
+        file.close();
+        return false;
+    };
+
+    // LAST fallback: search Bandcamp artist pages and extract the art image
+    auto tryBandcamp = std::make_shared<std::function<void()>>();
+    *tryBandcamp = [this, artistName, callback, saveImageAndCallback]() -> void {
+        QUrl bandcampUrl("https://bandcamp.com/search");
+        QUrlQuery query;
+        query.addQueryItem("q", artistName);
+        query.addQueryItem("item_type", "b"); // b = band/artist
+        bandcampUrl.setQuery(query);
+
+        QNetworkRequest request(bandcampUrl);
+        request.setRawHeader("User-Agent", "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36");
+        request.setAttribute(QNetworkRequest::Http2AllowedAttribute, false);
+
+        QNetworkReply *reply = m_nam->get(request);
+        connect(reply, &QNetworkReply::finished, this, [this, reply, artistName, callback, saveImageAndCallback]() -> void {
+            reply->deleteLater();
+
+            if (reply->error() != QNetworkReply::NoError) {
+                qWarning() << "[Artist Image] Bandcamp search failed for:" << artistName;
+                callback.call();
+                return;
+            }
+
+            const QString html = QString::fromUtf8(reply->readAll());
+            // DotMatchesEverythingOption: the <img> is on a different line than the <div class="art">
+            static const QRegularExpression imgRegex(
+                "<div[^>]*class=\"art\"[^>]*>.*?<img[^>]*src=\"([^\"]+)\"",
+                QRegularExpression::DotMatchesEverythingOption
+            );
+            QRegularExpressionMatch match = imgRegex.match(html);
+
+            if (!match.hasMatch()) {
+                qDebug() << "[Artist Image] Bandcamp: no result for:" << artistName;
+                callback.call();
+                return;
+            }
+
+            QString imageUrl = match.captured(1);
+            if (imageUrl.startsWith("//")) {
+                imageUrl = "https:" + imageUrl;
+            } else if (imageUrl.startsWith("/")) {
+                imageUrl = "https://bandcamp.com" + imageUrl;
+            }
+
+            QNetworkRequest imgReq((QUrl(imageUrl)));
+            imgReq.setRawHeader("User-Agent", "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36");
+            imgReq.setAttribute(QNetworkRequest::Http2AllowedAttribute, false);
+            QNetworkReply *imgReply = m_nam->get(imgReq);
+            connect(imgReply, &QNetworkReply::finished, this, [imgReply, saveImageAndCallback, callback]() -> void {
+                imgReply->deleteLater();
+
+                if (imgReply->error() == QNetworkReply::NoError) {
+                    if (!saveImageAndCallback(imgReply->readAll())) {
+                        callback.call();
+                    }
+                } else {
+                    qWarning() << "[Artist Image] Bandcamp image download failed:" << imgReply->errorString();
+                    callback.call();
+                }
+            });
+        });
+    };
+
+    // PRIMARY source: TheAudioDB artist thumbnails (Last.fm no longer serves images)
+    auto tryAudioDb = std::make_shared<std::function<void()>>();
+    *tryAudioDb = [this, artistName, callback, tryBandcamp, saveImageAndCallback]() -> void {
+        QUrl url("https://www.theaudiodb.com/api/v1/json/2/search.php");
+        QUrlQuery query;
+        query.addQueryItem("s", artistName);
+        url.setQuery(query);
+
+        QNetworkRequest request(url);
+        request.setRawHeader("User-Agent", "Quester/1.0");
+        request.setAttribute(QNetworkRequest::Http2AllowedAttribute, false);
+
+        QNetworkReply *reply = m_nam->get(request);
+        connect(reply, &QNetworkReply::finished, this, [this, reply, artistName, callback, tryBandcamp, saveImageAndCallback]() -> void {
+            reply->deleteLater();
+
+            if (reply->error() != QNetworkReply::NoError) {
+                qWarning() << "[Artist Image] TheAudioDB request failed:" << reply->errorString();
+                (*tryBandcamp)();
+                return;
+            }
+
+            QJsonDocument doc = QJsonDocument::fromJson(reply->readAll());
+            QJsonArray artists = doc.object()["artists"].toArray();
+
+            if (artists.isEmpty()) {
+                qDebug() << "[Artist Image] TheAudioDB: no result for:" << artistName;
+                (*tryBandcamp)();
+                return;
+            }
+
+            QJsonObject artistObj = artists[0].toObject();
+            QString imageUrl = artistObj["strArtistThumb"].toString();
+            if (imageUrl.isEmpty())
+                imageUrl = artistObj["strArtistWideThumb"].toString();
+            if (imageUrl.isEmpty())
+                imageUrl = artistObj["strArtistLogo"].toString();
+            if (imageUrl.isEmpty())
+                imageUrl = artistObj["strArtistFanart"].toString();
+
+            if (imageUrl.isEmpty()) {
+                qDebug() << "[Artist Image] TheAudioDB: no image fields for:" << artistName;
+                (*tryBandcamp)();
+                return;
+            }
+
+            // /preview gives a smaller, faster thumbnail
+            QString thumbUrl = imageUrl + "/preview";
+
+            QNetworkRequest imgReq((QUrl(thumbUrl)));
+            imgReq.setRawHeader("User-Agent", "Quester/1.0");
+            imgReq.setAttribute(QNetworkRequest::Http2AllowedAttribute, false);
+            imgReq.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
+
+            QNetworkReply *imgReply = m_nam->get(imgReq);
+            connect(imgReply, &QNetworkReply::finished, this, [this, imgReply, imageUrl, saveImageAndCallback, tryBandcamp, callback]() -> void {
+                imgReply->deleteLater();
+
+                if (imgReply->error() != QNetworkReply::NoError) {
+                    qWarning() << "[Artist Image] TheAudioDB image download failed:" << imgReply->errorString();
+                    (*tryBandcamp)();
+                    return;
+                }
+
+                if (saveImageAndCallback(imgReply->readAll())) {
+                    return;
+                }
+
+                // Preview might be too small; retry with the full-size image
+                QNetworkRequest fullReq((QUrl(imageUrl)));
+                fullReq.setRawHeader("User-Agent", "Quester/1.0");
+                fullReq.setAttribute(QNetworkRequest::Http2AllowedAttribute, false);
+                fullReq.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
+                QNetworkReply *fullReply = m_nam->get(fullReq);
+                connect(fullReply, &QNetworkReply::finished, this, [fullReply, saveImageAndCallback, tryBandcamp, callback]() -> void {
+                    fullReply->deleteLater();
+                    if (fullReply->error() == QNetworkReply::NoError && saveImageAndCallback(fullReply->readAll()))
+                        return;
+                    (*tryBandcamp)();
+                });
+            });
+        });
+    };
+
+    (*tryAudioDb)();
 }
 
 void StatisticsManager::setListenBrainzCredentials(const QString &token, const QString &username)

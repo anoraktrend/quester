@@ -3,7 +3,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Effects
 import QtQuick.Layouts
-import Quester 1.0
+import net.helltop.quester 1.0
 import org.kde.kirigami as Kirigami
 
 Item {
@@ -64,6 +64,12 @@ Item {
         }
     }
     Component.onCompleted: {
+        // Starting directly in visualizer view (--view visualizer) never
+        // triggers onVisibleChanged, so start when created visible
+        if (visible) {
+            AudioVisualizer.start();
+        }
+
         // Initialize resize timer
         _resizeTimer = Qt.createQmlObject(
             "import QtQuick 2.15; Timer { interval: resizeDebounceDelay; running: false; repeat: false; onTriggered: root._updateViewportSize() }",
@@ -121,6 +127,8 @@ Item {
         property int  visualizerBarGap:     2
         property real visualizerBarOpacity: 1.0
         property string visualizerGradient: "rainbow"
+        property bool debugInstantQueueVisualizerTransition: false
+        property real debugQueueVisualizerDurationFactor: 1.0
 
         category: "Quester"
 

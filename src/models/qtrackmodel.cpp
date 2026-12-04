@@ -4,6 +4,12 @@
 #include <QSqlRecord>
 #include <QDebug>
 
+QTrackModel::QTrackModel(QObject *parent)
+    : QSqlQueryModel(parent)
+    , m_database(nullptr)
+{
+}
+
 QTrackModel::QTrackModel(LibraryDatabase *database, QObject *parent)
     : QSqlQueryModel(parent)
     , m_database(database)
@@ -19,6 +25,13 @@ QTrackModel::QTrackModel(LibraryDatabase *database, QObject *parent)
         FROM tracks
     )";
 
+    // Auto-refresh when database changes
+    if (m_database) {
+        connect(m_database, &LibraryDatabase::trackAdded, this, &QTrackModel::refresh, Qt::QueuedConnection);
+        connect(m_database, &LibraryDatabase::trackUpdated, this, &QTrackModel::refresh, Qt::QueuedConnection);
+        connect(m_database, &LibraryDatabase::trackRemoved, this, &QTrackModel::refresh, Qt::QueuedConnection);
+    }
+
     refresh();
 }
 
@@ -29,8 +42,31 @@ void QTrackModel::setQuery(const QString &query)
         fullQuery += " WHERE " + query;
     }
     fullQuery += " ORDER BY artist, album, track_number";
-    QSqlQueryModel::setQuery(fullQuery, m_database->database());
+    qDebug() << "QTrackModel::setQuery - fullQuery:" << fullQuery;
+    
+    if (!m_database) {
+        qCritical() << "QTrackModel::setQuery - no database connection!";
+        return;
+    }
+    
+    QSqlDatabase db = m_database->database();
+    if (!db.isOpen()) {
+        qCritical() << "QTrackModel::setQuery - database not open!";
+        return;
+    }
+    
+    // Test query first to catch errors
+    QSqlQuery testQuery(db);
+    if (!testQuery.exec(fullQuery)) {
+        qCritical() << "QTrackModel::setQuery - query failed:" << testQuery.lastError().text();
+        return;
+    }
+    
+    QSqlQueryModel::setQuery(fullQuery, db);
+    
+    qDebug() << "QTrackModel::setQuery - rowCount:" << rowCount();
     emit countChanged();
+    emit filterChanged(fullQuery);
 }
 
 void QTrackModel::setFilter(const QString &filter)
@@ -64,6 +100,7 @@ void QTrackModel::setAlbumFilter(const QString &album, const QString &artist)
         escapedArtist.replace("'", "''");
         filter += QString(" AND artist = '%1'").arg(escapedArtist);
     }
+    qDebug() << "QTrackModel::setAlbumFilter - album:" << album << "artist:" << artist << "filter:" << filter;
     setQuery(filter);
 }
 
@@ -119,52 +156,56 @@ QVariant QTrackModel::data(const QModelIndex &index, int role) const
         return QVariant();
     }
 
-    QSqlRecord record = this->record(index.row());
-
-    switch (role) {
-    case IdRole:
-        return record.value("id");
-    case FilePathRole:
-        return record.value("file_path");
-    case TitleRole:
-        return record.value("title");
-    case ArtistRole:
-        return record.value("artist");
-    case AlbumRole:
-        return record.value("album");
-    case DurationRole:
-        return record.value("duration");
-    case TrackNumberRole:
-        return record.value("track_number");
-    case DiscNumberRole:
-        return record.value("disc_number");
-    case YearRole:
-        return record.value("year");
-    case AlbumArtistRole:
-        return record.value("album_artist");
-    case ComposerRole:
-        return record.value("composer");
-    case GenreRole:
-        return record.value("genre");
-    case BpmRole:
-        return record.value("bpm");
-    case CoverArtPathRole:
-        return record.value("cover_art_path");
-    case MusicBrainzTrackIdRole:
-        return record.value("musicbrainz_trackid");
-    case MusicBrainzArtistIdRole:
-        return record.value("musicbrainz_artistid");
-    case MusicBrainzAlbumIdRole:
-        return record.value("musicbrainz_albumid");
-    case PlayCountRole:
-        return record.value("play_count");
-    case LastPlayedRole:
-        return record.value("last_played");
-    case RatingRole:
-        return record.value("rating");
-    default:
+    // For Qt::DisplayRole and Qt::EditRole, use base implementation
+    if (role == Qt::DisplayRole || role == Qt::EditRole) {
         return QSqlQueryModel::data(index, role);
     }
+
+    // For custom roles, map roles to column names
+    static QHash<int, QString> roleToColumn = {
+        {IdRole, "id"},
+        {FilePathRole, "file_path"},
+        {TitleRole, "title"},
+        {ArtistRole, "artist"},
+        {AlbumRole, "album"},
+        {DurationRole, "duration"},
+        {TrackNumberRole, "track_number"},
+        {DiscNumberRole, "disc_number"},
+        {YearRole, "year"},
+        {AlbumArtistRole, "album_artist"},
+        {ComposerRole, "composer"},
+        {GenreRole, "genre"},
+        {BpmRole, "bpm"},
+        {CoverArtPathRole, "cover_art_path"},
+        {MusicBrainzTrackIdRole, "musicbrainz_trackid"},
+        {MusicBrainzArtistIdRole, "musicbrainz_artistid"},
+        {MusicBrainzAlbumIdRole, "musicbrainz_albumid"},
+        {PlayCountRole, "play_count"},
+        {LastPlayedRole, "last_played"},
+        {RatingRole, "rating"}
+    };
+
+    auto it = roleToColumn.find(role);
+    if (it != roleToColumn.end()) {
+        int column = columnIndexForName(*it);
+        if (column >= 0) {
+            QModelIndex columnIndex = index.siblingAtColumn(column);
+            return QSqlQueryModel::data(columnIndex, Qt::DisplayRole);
+        }
+    }
+
+    return QSqlQueryModel::data(index, role);
+}
+
+int QTrackModel::columnIndexForName(const QString &name) const
+{
+    QSqlRecord record = QSqlQueryModel::record(0);
+    for (int i = 0; i < record.count(); ++i) {
+        if (record.fieldName(i) == name) {
+            return i;
+        }
+    }
+    return -1;
 }
 
 QVariantMap QTrackModel::get(int row) const
@@ -172,11 +213,12 @@ QVariantMap QTrackModel::get(int row) const
     QVariantMap map;
     if (row < 0 || row >= rowCount()) return map;
 
-    QHash<int, QByteArray> roles = roleNames();
-    QModelIndex idx = index(row, 0);
+    QSqlRecord record = QSqlQueryModel::record(row);
+    if (record.isEmpty()) return map;
 
+    QHash<int, QByteArray> roles = roleNames();
     for (auto it = roles.constBegin(); it != roles.constEnd(); ++it) {
-        map[QString::fromUtf8(it.value())] = data(idx, it.key());
+        map[QString::fromUtf8(it.value())] = record.value(it.key());
     }
 
     return map;
