@@ -149,11 +149,13 @@ add_library(QuesterLibrary SHARED
     src/library/musicbrainzlookup.cpp
 )
 
-target_include_directories(QuesterLibrary PRIVATE
-    src
-    ${Taglib_INCLUDE_DIRS}/..
-    ${CMAKE_CURRENT_SOURCE_DIR}/vendor/gist/src
-    ${CMAKE_CURRENT_SOURCE_DIR}/vendor/gist/libs/kiss_fft130
+target_include_directories(QuesterLibrary
+    PUBLIC
+        ${Taglib_INCLUDE_DIRS}/..
+    PRIVATE
+        src
+        ${CMAKE_CURRENT_SOURCE_DIR}/vendor/gist/src
+        ${CMAKE_CURRENT_SOURCE_DIR}/vendor/gist/libs/kiss_fft130
 )
 
 target_compile_definitions(QuesterLibrary PRIVATE
