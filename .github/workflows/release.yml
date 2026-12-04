@@ -28,7 +28,9 @@ jobs:
           curl --fail --location \
             https://raw.githubusercontent.com/KDE/craft/master/setup/CraftBootstrap.py \
             --output "$RUNNER_TEMP/CraftBootstrap.py"
-          python3 "$RUNNER_TEMP/CraftBootstrap.py" --prefix "$HOME/CraftRoot"
+          python3 "$RUNNER_TEMP/CraftBootstrap.py" \
+            --prefix "$HOME/CraftRoot" \
+            --use-defaults
 
       - name: Install KDE dependencies
         run: |
