@@ -90,6 +90,7 @@ static void monstercat_filter(
 
 // --- PulseAudioInput Implementation ---
 
+#ifndef __APPLE__
 PulseAudioInput::PulseAudioInput(QObject *parent)
     : AudioInput(parent)
 {}
@@ -573,6 +574,7 @@ void PipeWireInput::on_process(void *userdata)
 
     pw_stream_queue_buffer(p->m_stream, b);
 }
+#endif
 
 
 // --- FifoInput Implementation ---

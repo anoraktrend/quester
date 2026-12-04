@@ -150,8 +150,6 @@ add_library(QuesterLibrary SHARED
 )
 
 target_include_directories(QuesterLibrary
-    PUBLIC
-        ${Taglib_INCLUDE_DIRS}/..
     PRIVATE
         src
         ${CMAKE_CURRENT_SOURCE_DIR}/vendor/gist/src
@@ -167,12 +165,12 @@ target_link_libraries(QuesterLibrary PRIVATE
     Qt6::Sql
     Qt6::Network
     Qt6::Xml
-    Taglib::Taglib
     KF6::CoreAddons
     KF6::KIOCore
     KF6::KIOWidgets
     Gist
 )
+target_link_libraries(QuesterLibrary PUBLIC Taglib::Taglib)
 
 # =============================================================================
 # QUESTER PLAYER (Playback: MediaPlayer, Queue, Playlist, Audio Output)
