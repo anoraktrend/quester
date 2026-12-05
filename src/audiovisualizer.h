@@ -20,6 +20,7 @@
 #endif
 #ifdef __APPLE__
 #include <AudioToolbox/AudioToolbox.h>
+#include <CoreAudio/AudioHardware.h>
 #include <Accelerate/Accelerate.h>
 #endif
 #include <QColor>

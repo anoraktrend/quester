@@ -1464,33 +1464,62 @@ OSStatus CoreAudioInput::audioTapCallback(void *inClientData, AudioUnitRenderAct
 
 OSStatus CoreAudioInput::setupAudioTap()
 {
-    // Find the RemoteIO Audio Unit
+    // Find the HALOutput Audio Unit (AUHAL). RemoteIO is iOS-only and is not
+    // declared in the macOS SDK; AUHAL is the macOS hardware input/output unit.
     AudioComponentDescription desc;
     memset(&desc, 0, sizeof(desc));
     desc.componentType = kAudioUnitType_Output;
-    desc.componentSubType = kAudioUnitSubType_RemoteIO;
+    desc.componentSubType = kAudioUnitSubType_HALOutput;
     desc.componentManufacturer = kAudioUnitManufacturer_Apple;
     desc.componentFlags = 0;
     desc.componentFlagsMask = 0;
 
     m_remoteIOComponent = AudioComponentFindNext(nullptr, &desc);
     if (!m_remoteIOComponent) {
-        qWarning() << "Failed to find RemoteIO Audio Unit";
+        qWarning() << "Failed to find HALOutput Audio Unit";
         return kAudioUnitErr_InvalidProperty;
     }
 
-    // Create an instance of the RemoteIO unit
+    // Create an instance of the HALOutput unit
     OSStatus status = AudioComponentInstanceNew(m_remoteIOComponent, &m_remoteIOUnit);
     if (status != noErr) {
-        qWarning() << "Failed to create RemoteIO Audio Unit instance";
+        qWarning() << "Failed to create HALOutput Audio Unit instance";
         return status;
     }
 
-    // Enable input on the RemoteIO unit
+    // AUHAL presents output on element 0 and input on element 1; only the
+    // input side is used here
     UInt32 one = 1;
+    UInt32 zero = 0;
+    status = AudioUnitSetProperty(m_remoteIOUnit, kAudioOutputUnitProperty_EnableIO, kAudioUnitScope_Output, 0, &zero, sizeof(zero));
+    if (status != noErr) {
+        qWarning() << "Failed to disable output on HALOutput unit";
+        cleanupAudioTap();
+        return status;
+    }
+
     status = AudioUnitSetProperty(m_remoteIOUnit, kAudioOutputUnitProperty_EnableIO, kAudioUnitScope_Input, 1, &one, sizeof(one));
     if (status != noErr) {
-        qWarning() << "Failed to enable input on RemoteIO unit";
+        qWarning() << "Failed to enable input on HALOutput unit";
+        cleanupAudioTap();
+        return status;
+    }
+
+    // Bind the unit to the default input device; without this AUHAL attaches
+    // to the default device, which may not have an input side
+    AudioDeviceID inputDevice = kAudioObjectUnknown;
+    UInt32 deviceIdSize = sizeof(inputDevice);
+    const AudioObjectPropertyAddress deviceAddress = {
+        kAudioHardwarePropertyDefaultInputDevice,
+        kAudioObjectPropertyScopeGlobal,
+        kAudioObjectPropertyElementMain
+    };
+    status = AudioObjectGetPropertyData(kAudioObjectSystemObject, &deviceAddress, 0, nullptr, &deviceIdSize, &inputDevice);
+    if (status == noErr && inputDevice != kAudioObjectUnknown) {
+        status = AudioUnitSetProperty(m_remoteIOUnit, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 0, &inputDevice, sizeof(inputDevice));
+    }
+    if (status != noErr) {
+        qWarning() << "Failed to select default input device for HALOutput unit";
         cleanupAudioTap();
         return status;
     }
@@ -1498,7 +1527,7 @@ OSStatus CoreAudioInput::setupAudioTap()
     // Set the stream format for input
     status = AudioUnitSetProperty(m_remoteIOUnit, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Output, 1, &m_streamFormat, sizeof(m_streamFormat));
     if (status != noErr) {
-        qWarning() << "Failed to set stream format on RemoteIO unit";
+        qWarning() << "Failed to set stream format on HALOutput unit";
         cleanupAudioTap();
         return status;
     }
@@ -1509,23 +1538,23 @@ OSStatus CoreAudioInput::setupAudioTap()
     callbackStruct.inputProcRefCon = this;
     status = AudioUnitSetProperty(m_remoteIOUnit, kAudioOutputUnitProperty_SetInputCallback, kAudioUnitScope_Global, 1, &callbackStruct, sizeof(callbackStruct));
     if (status != noErr) {
-        qWarning() << "Failed to set input callback on RemoteIO unit";
+        qWarning() << "Failed to set input callback on HALOutput unit";
         cleanupAudioTap();
         return status;
     }
 
-    // Initialize the RemoteIO unit
+    // Initialize the input unit
     status = AudioUnitInitialize(m_remoteIOUnit);
     if (status != noErr) {
-        qWarning() << "Failed to initialize RemoteIO unit";
+        qWarning() << "Failed to initialize input unit";
         cleanupAudioTap();
         return status;
     }
 
-    // Start the RemoteIO unit
+    // Start the input unit
     status = AudioOutputUnitStart(m_remoteIOUnit);
     if (status != noErr) {
-        qWarning() << "Failed to start RemoteIO unit";
+        qWarning() << "Failed to start input unit";
         cleanupAudioTap();
         return status;
     }
