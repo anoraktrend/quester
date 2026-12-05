@@ -37,10 +37,15 @@ file. The two sources are **mapped by identity**, not shown as parallel lists.
 - **Download-to-local** from Jellyfin (offline playback). The schema and
   resolution rule are designed so a streaming row can later gain a
   `file_path` and become a mapped local row, but the download feature itself
-  is Phase 2.
+  is Phase 2. *(Confirmed by owner.)*
 - **Playstate write-back** to Jellyfin (reporting play start/progress/stop,
   played/favorite state, playlist round-trip via `POST /Playlists`). Phase 2;
   v1 is a read-only client.
+- **Server-side reads beyond catalog + covers** — Jellyfin-side playlists in
+  the Playlists view, `UserData` (favorites, server play counts), and artist
+  images each add merge/conflict rules and sync surface; they join
+  write-back in Phase 2. *(Confirmed by owner: v1 reads catalog + covers
+  only.)*
 - Multiple servers, multiple users, guest sessions.
 - Transcoding: direct play (`static=true`) only; unplayable codecs are logged,
   not transcoded.
@@ -141,6 +146,33 @@ Albums/artists follow the same principle at their level: prefer linking to
 existing local album/artist rows; create streaming-only entries only when the
 album (and its tracks) exist nowhere locally.
 
+### Lifecycle rulings (builder check, settled)
+
+- **Mapped row whose local file disappears** (deleted locally, or dropped
+  from the scan): it **demotes to streaming** — `file_path` clears,
+  `jellyfin_id` and all play history survive. The scanner must **never
+  delete a row carrying a `jellyfin_id`**; today's delete-on-rescan sweep
+  (`removeTracksNotInPaths`) applies only to pure-local rows, so
+  Jellyfin-disabled desktop behavior is unchanged. *(Owner-endorsed intent:
+  the remote copy keeps the track alive.)*
+- **A track must never exist as both a local row and a streaming row.** If a
+  file for an already-streaming track appears via a later scan (not via the
+  Phase-2 download flow), reconciliation converges the state: the local row
+  is stamped with the `jellyfin_id`, the streaming row is folded into it,
+  and history/playlist references follow the surviving local row.
+  Reconciliation runs after scans and after syncs; the exact trigger points
+  and matching reuse are the builder's.
+- **Unmatched Jellyfin tracks inside a matched album** still insert as
+  streaming rows, but **inherit the local album's grouping fields**
+  (album artist, year, MusicBrainz album id) so the album views group them
+  into the same tile — a duplicate album tile for partially-matched albums
+  is a defect, not a tolerated state. A genuinely new album (no local
+  counterpart) gets its own tile, which is gap-filling working as intended.
+- **Credentials:** the access token **and** the password are persisted in
+  QSettings (plaintext accepted, matching the app's existing QSettings
+  practice and the NMP precedent) so that silent re-authentication on 401
+  and startup sync with a restored session actually work.
+
 ### Sync engine (`JellyfinClient`, new class)
 
 - QNetworkAccessManager-based; credentials in QSettings group `jellyfin`
@@ -170,6 +202,17 @@ album (and its tracks) exist nowhere locally.
 
 New Jellyfin section: server URL, username, password, Connect/Disconnect,
 sync status + "Sync now". No source toggles in v1 (always-merge).
+
+### Disconnect and visibility
+
+**Disconnect never deletes data** *(owner ruling)*: streaming-only rows stay
+in the database with their history, mappings, and playlist membership — but
+they **visibly disappear from all views** while no session is active. A
+connection-state filter (streaming rows shown only when a session is active)
+drives this; reconnecting makes everything reappear without any resync.
+Mapped and local rows are always visible and playable. How hidden streaming
+rows are treated during queue restore while disconnected is left to the
+builder (hide or skip, consistently).
 
 ## Left to the Builder
 
