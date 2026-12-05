@@ -399,6 +399,15 @@ else()
         MACOSX_BUNDLE_BUNDLE_NAME "Quester"
         MACOSX_BUNDLE_GUI_IDENTIFIER "net.helltop.quester"
         MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_SOURCE_DIR}/resources/MacOSXBundleInfo.plist.in"
+        # The app's shared libraries ship inside the bundle (see install below)
+        INSTALL_RPATH "@executable_path/../Frameworks"
+    )
+
+    # The shared libraries must resolve their own @rpath dependencies relative
+    # to the bundle, and must be installed into it; without this the deployed
+    # .app references @rpath/libQuester*.dylib that exists nowhere
+    set_target_properties(QuesterPlayer QuesterLibrary PROPERTIES
+        INSTALL_RPATH "@executable_path/../Frameworks"
     )
 
     set(MACOSX_BUNDLE_BUNDLE_VERSION ${PROJECT_VERSION})
@@ -407,6 +416,10 @@ else()
     install(TARGETS quester
         BUNDLE DESTINATION .
         RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
+    )
+
+    install(TARGETS QuesterPlayer QuesterLibrary
+        LIBRARY DESTINATION Quester.app/Contents/Frameworks
     )
 
     install(DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/presets/visualizerGradients/

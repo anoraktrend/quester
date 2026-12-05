@@ -62,6 +62,18 @@ jobs:
           cmake --build build --parallel 2
           cmake --install build
           "$HOME/CraftRoot/bin/macdeployqt" build/install/Quester.app -qmldir=qml
+          # Craft's FFmpeg multimedia plugin is linked against a nonexistent
+          # /usr/lib/libvpx.12.dylib and cannot load; the app uses the native
+          # AVFoundation backend instead, so drop the dead plugin and the
+          # FFmpeg libraries only it used
+          rm -f build/install/Quester.app/Contents/PlugIns/multimedia/libffmpegmediaplugin.dylib \
+                build/install/Quester.app/Contents/Frameworks/libav*.dylib \
+                build/install/Quester.app/Contents/Frameworks/libsw*.dylib
+          # macdeployqt rewrites bundle contents without re-signing, leaving
+          # every touched component with an invalid signature; ad-hoc sign the
+          # whole bundle and fail the job if verification still complains
+          codesign --force --deep --sign - build/install/Quester.app
+          codesign --verify --deep --strict build/install/Quester.app
           mkdir -p dist
           ditto -c -k --sequesterRsrc --keepParent \
             build/install/Quester.app \

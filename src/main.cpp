@@ -290,6 +290,11 @@ auto main(int argc, char *argv[]) -> int
 
     g_isDetached = shouldDetach;
 
+#ifdef __APPLE__
+    // Craft's FFmpeg multimedia plugin is linked against a nonexistent system
+    // libvpx and cannot load; use the native AVFoundation backend instead
+    qputenv("QT_MEDIA_BACKEND", "darwin");
+#endif
     QApplication app(argc, argv);
     app.setOrganizationName(QStringLiteral("Quester"));
     app.setOrganizationDomain(QStringLiteral("helltop.net"));
