@@ -421,6 +421,8 @@ auto main(int argc, char *argv[]) -> int
         });
     }
 
+#ifndef __APPLE__
+    // MPRIS over D-Bus is Linux-only; macOS has no D-Bus session bus
     qRegisterMetaType<QList<QDBusObjectPath>>();
     qRegisterMetaType<QList<QVariantMap>>();
     qDBusRegisterMetaType<QList<QDBusObjectPath>>(); // NOLINT
@@ -431,6 +433,7 @@ auto main(int argc, char *argv[]) -> int
     qDBusRegisterMetaType<QList<MprisPlaylist>>();
     qRegisterMetaType<MprisActivePlaylist>("MprisActivePlaylist");
     qDBusRegisterMetaType<MprisActivePlaylist>();
+#endif
 
     // Apply command-line settings to QSettings for persistence
     QSettings settings("Quester", "Quester");
@@ -439,7 +442,9 @@ auto main(int argc, char *argv[]) -> int
         audioVisualizer.setAudioSource(audioSource);
     }
 
+#ifndef __APPLE__
     qmlRegisterUncreatableType<DBusService>("net.helltop.quester", 1, 0, "DBusService", "Enums");
+#endif
 
     // Register backend types (not models)
     qmlRegisterType<LibraryDatabase>("net.helltop.quester", 1, 0, "LibraryDatabase");
@@ -480,8 +485,10 @@ auto main(int argc, char *argv[]) -> int
     // Create SettingsWrapper
     SettingsWrapper settingsWrapper;
 
+#ifndef __APPLE__
     // Create DBusService wired to new Qt Multimedia backend
     DBusService dbusService(&mediaPlayerManager, &queueManager, &playlistManager);
+#endif
 
     // System tray (KStatusNotifierItem); window is attached once QML loads
     TrayIcon trayIcon(nullptr, &mediaPlayerManager);
@@ -517,7 +524,9 @@ auto main(int argc, char *argv[]) -> int
     qmlRegisterSingletonInstance("net.helltop.quester", 1, 0, "StatisticsManager", &statisticsManager);
 
     // Set context properties for QML (models as context properties)
+#ifndef __APPLE__
     engine.rootContext()->setContextProperty(QStringLiteral("dbusService"), &dbusService);
+#endif
     engine.rootContext()->setContextProperty(QStringLiteral("AudioVisualizer"), &audioVisualizer);
     engine.rootContext()->setContextProperty(QStringLiteral("libraryDatabase"), &libraryDatabase);
     engine.rootContext()->setContextProperty(QStringLiteral("trackMetadata"), &trackMetadata);
@@ -583,14 +592,20 @@ auto main(int argc, char *argv[]) -> int
         &engine,
         &QQmlApplicationEngine::objectCreated,
         &app,
-        [&mainWindow, &dbusService, &trayIcon, &albumModel, &artistModel, url](QObject *obj, const QUrl &objUrl) -> void {
+        [&mainWindow, &trayIcon, &albumModel, &artistModel, url
+#ifndef __APPLE__
+         , &dbusService
+#endif
+        ](QObject *obj, const QUrl &objUrl) -> void {
             if (!obj && url == objUrl) {
                 QCoreApplication::exit(-1);
                 return;
             }
             if (auto *win = qobject_cast<QQuickWindow *>(obj)) {
                 mainWindow = win;
+#ifndef __APPLE__
                 dbusService.setWindow(win);
+#endif
                 trayIcon.setWindow(win);
 
                 // Debug: offscreen screenshot capture of the library view modes.

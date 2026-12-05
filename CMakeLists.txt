@@ -323,6 +323,7 @@ if(NOT APPLE)
 else()
     target_link_libraries(quester PRIVATE
         "-framework AudioToolbox"
+        "-framework CoreAudio"
         "-framework Accelerate"
     )
 endif()
