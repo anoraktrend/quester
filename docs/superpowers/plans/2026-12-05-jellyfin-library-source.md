@@ -455,6 +455,8 @@ QUrl QueueManager::resolvePlaybackUrl(const QueueItem &item) const;
 ```
 
 Resolver tests in `tests/test_queuemanager.cpp` (`QueueManager` needs a `MediaPlayerManager` + `LibraryDatabase`; construct in the test with a temp DB — `QTEST_GUILESS_MAIN`; CMake entry links `Qt6::Test Qt6::Multimedia QuesterPlayer QuesterLibrary`):
+
+```cpp
     void resolverPrefersExistingLocalFile();          // mapped row, file exists → file URL
     void resolverFallsBackToStreamWhenFileMissing();  // mapped row, file deleted → stream URL
     void resolverResolvesJellyfinScheme();            // item.url == "jellyfin://abc" → stream URL
