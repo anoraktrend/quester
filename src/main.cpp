@@ -505,6 +505,12 @@ auto main(int argc, char *argv[]) -> int
     QQueueModel queueModel(&queueManager);
     QPlaylistModel playlistModel(&libraryDatabase);
 
+    // A scan can drop files whose tracks were streaming-only mapping targets —
+    // reconcile streaming rows against the fresh local library afterwards.
+    QObject::connect(&libraryScanner, &MediaLibraryScanner::scanCompleted, &libraryDatabase,
+                     [&libraryDatabase]() { libraryDatabase.reconcileJellyfinTracks(); },
+                     Qt::QueuedConnection);
+
     QObject::connect(&playlistManager, &PlaylistManager::playlistCreated, &playlistModel,
                      [&playlistModel](qint64, const QString &) { playlistModel.refresh(); },
                      Qt::QueuedConnection);

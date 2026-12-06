@@ -844,7 +844,27 @@ int LibraryDatabase::removeTracksNotInPaths(const QStringList &paths)
     }
 
     QSqlQuery query(m_db);
-    query.prepare(QString("DELETE FROM tracks WHERE file_path NOT IN (%1)").arg(placeholders.join(",")));
+
+    // Rows carrying a Jellyfin identity are NEVER deleted by the scanner: a
+    // vanished file only demotes the row to streaming (the remote copy still
+    // exists — history and mapping survive).
+    query.prepare(QString("UPDATE tracks SET file_path = NULL, file_hash = NULL,"
+                          " file_size = 0, file_mtime = 0"
+                          " WHERE jellyfin_id IS NOT NULL AND file_path IS NOT NULL"
+                          " AND file_path NOT IN (%1)")
+                      .arg(placeholders.join(",")));
+    for (const QString &path : paths) {
+        query.addBindValue(path);
+    }
+    if (!query.exec()) {
+        qWarning() << "Failed to demote vanished jellyfin tracks:" << query.lastError().text();
+        emit databaseError(query.lastError().text());
+        return 0;
+    }
+
+    query.prepare(QString("DELETE FROM tracks WHERE jellyfin_id IS NULL"
+                          " AND file_path NOT IN (%1)")
+                      .arg(placeholders.join(",")));
     for (const QString &path : paths) {
         query.addBindValue(path);
     }
@@ -1011,10 +1031,11 @@ std::optional<qint64> LibraryDatabase::insertStreamingTrack(const Track &track)
             album_artist, composer, genre, bpm, lyrics,
             musicbrainz_trackid, musicbrainz_artistid, musicbrainz_albumid,
             musicbrainz_albumartistid, musicbrainz_releasegroupid, musicbrainz_workid,
+            cover_art_path,
             play_count, last_played, skip_count, rating,
             date_added, date_modified,
             jellyfin_id, jellyfin_server
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     )");
 
     query.addBindValue(QVariant()); // file_path — NULL: this row streams
@@ -1036,6 +1057,7 @@ std::optional<qint64> LibraryDatabase::insertStreamingTrack(const Track &track)
     query.addBindValue(mbAlbumArtistId);
     query.addBindValue(track.musicBrainzReleaseGroupId);
     query.addBindValue(track.musicBrainzWorkId);
+    query.addBindValue(track.coverArtPath);
     query.addBindValue(track.playCount);
     query.addBindValue(track.lastPlayed);
     query.addBindValue(track.skipCount);

@@ -469,6 +469,62 @@ private slots:
         db.setJellyfinVisible(true);
         QCOMPARE(db.getAllTracks().size(), 2);
     }
+
+    void scannerSweepDemotesMappedRowsWhoseFileVanished()
+    {
+        LibraryDatabase db;
+        QVERIFY(db.initialize(m_dir.path() + QStringLiteral("/sweep-demotion.db")));
+
+        LibraryDatabase::Track mapped;
+        mapped.filePath = m_dir.path() + QStringLiteral("/vanished.flac");
+        mapped.title = QStringLiteral("Vanished Mapped Song");
+        mapped.artist = QStringLiteral("A");
+        mapped.album = QStringLiteral("AL");
+        mapped.jellyfinId = QStringLiteral("jf-d1");
+        mapped.jellyfinServer = QStringLiteral("https://s");
+        mapped.playCount = 4;
+        QVERIFY(db.upsertTrack(mapped).has_value());
+
+        LibraryDatabase::Track local;
+        local.filePath = m_dir.path() + QStringLiteral("/present.flac");
+        local.title = QStringLiteral("Present Local Song");
+        local.artist = QStringLiteral("A");
+        local.album = QStringLiteral("AL");
+        QVERIFY(db.upsertTrack(local).has_value());
+
+        // Sweep keeps only /present.flac — the mapped row's file is gone.
+        QCOMPARE(db.removeTracksNotInPaths({local.filePath}), 0);
+
+        const auto demoted = db.getTrackByJellyfinId(QStringLiteral("jf-d1"));
+        QVERIFY(demoted.has_value());
+        QVERIFY(demoted->filePath.isEmpty());            // demoted, not deleted
+        QCOMPARE(demoted->playCount, 4);                 // history survived
+        QVERIFY(db.getTrackByPath(local.filePath).has_value());
+    }
+
+    void scannerSweepStillDeletesPureLocalRows()
+    {
+        LibraryDatabase db;
+        QVERIFY(db.initialize(m_dir.path() + QStringLiteral("/sweep-delete.db")));
+
+        LibraryDatabase::Track present;
+        present.filePath = m_dir.path() + QStringLiteral("/present.flac");
+        present.title = QStringLiteral("Present");
+        present.artist = QStringLiteral("A");
+        present.album = QStringLiteral("AL");
+        QVERIFY(db.upsertTrack(present).has_value());
+
+        LibraryDatabase::Track absent;
+        absent.filePath = m_dir.path() + QStringLiteral("/absent.flac");
+        absent.title = QStringLiteral("Absent");
+        absent.artist = QStringLiteral("A");
+        absent.album = QStringLiteral("AL");
+        QVERIFY(db.upsertTrack(absent).has_value());
+
+        QCOMPARE(db.removeTracksNotInPaths({present.filePath}), 1);
+        QVERIFY(!db.getTrackByPath(absent.filePath).has_value());
+        QVERIFY(db.getTrackByPath(present.filePath).has_value());
+    }
 };
 
 QTEST_GUILESS_MAIN(TestLibraryDatabase)
