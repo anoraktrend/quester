@@ -858,6 +858,402 @@ int LibraryDatabase::removeTracksNotInPaths(const QStringList &paths)
     return query.numRowsAffected();
 }
 
+std::optional<LibraryDatabase::Track> LibraryDatabase::getTrackByJellyfinId(
+    const QString &jellyfinId) const
+{
+    QMutexLocker locker(&m_mutex);
+
+    QSqlQuery query(m_db);
+    query.prepare("SELECT * FROM tracks WHERE jellyfin_id = ?");
+    query.addBindValue(jellyfinId);
+
+    if (!query.exec() || !query.next()) {
+        return std::nullopt;
+    }
+
+    return trackFromQuery(query);
+}
+
+std::optional<qint64> LibraryDatabase::findLocalTrackForJellyfinItem(
+    const QString &title, const QString &album, const QString &albumArtist,
+    const QString &artist, int trackNumber, const QString &musicBrainzTrackId) const
+{
+    QMutexLocker locker(&m_mutex);
+    return findLocalTrackForJellyfinItemUnlocked(title, album, albumArtist, artist, trackNumber,
+                                                 musicBrainzTrackId);
+}
+
+std::optional<qint64> LibraryDatabase::findLocalTrackForJellyfinItemUnlocked(
+    const QString &title, const QString &album, const QString &albumArtist,
+    const QString &artist, int trackNumber, const QString &musicBrainzTrackId) const
+{
+    QSqlQuery query(m_db);
+
+    // MusicBrainz identity wins over everything else.
+    if (!musicBrainzTrackId.isEmpty()) {
+        query.prepare("SELECT id FROM tracks WHERE file_path IS NOT NULL AND jellyfin_id IS NULL"
+                      " AND musicbrainz_trackid = ? ORDER BY id LIMIT 1");
+        query.addBindValue(musicBrainzTrackId);
+        if (query.exec() && query.next()) {
+            return query.value(0).toLongLong();
+        }
+    }
+
+    // Normalized tag fallback: title + album (case/whitespace-insensitive),
+    // track number when the item carries one, album-artist or artist.
+    query.prepare("SELECT id FROM tracks"
+                  " WHERE file_path IS NOT NULL AND jellyfin_id IS NULL"
+                  " AND TRIM(title) = TRIM(?) COLLATE NOCASE"
+                  " AND TRIM(album) = TRIM(?) COLLATE NOCASE"
+                  " AND (? = 0 OR track_number = ?)"
+                  " AND (TRIM(COALESCE(NULLIF(album_artist,''), artist)) = TRIM(?) COLLATE NOCASE"
+                  "      OR TRIM(artist) = TRIM(?) COLLATE NOCASE)"
+                  " ORDER BY id LIMIT 1");
+    query.addBindValue(title);
+    query.addBindValue(album);
+    query.addBindValue(trackNumber);
+    query.addBindValue(trackNumber);
+    query.addBindValue(albumArtist);
+    query.addBindValue(artist);
+    if (query.exec() && query.next()) {
+        return query.value(0).toLongLong();
+    }
+
+    return std::nullopt;
+}
+
+bool LibraryDatabase::linkJellyfinTrack(qint64 trackId, const QString &jellyfinId,
+                                        const QString &jellyfinServer)
+{
+    if (jellyfinId.isEmpty()) {
+        return false;
+    }
+
+    QMutexLocker locker(&m_mutex);
+
+    QSqlQuery query(m_db);
+    query.prepare("UPDATE tracks SET jellyfin_id = ?, jellyfin_server = ?"
+                  " WHERE id = ? AND jellyfin_id IS NULL");
+    query.addBindValue(jellyfinId);
+    query.addBindValue(jellyfinServer.isEmpty() ? QVariant() : jellyfinServer);
+    query.addBindValue(trackId);
+
+    if (!query.exec()) {
+        qWarning() << "Failed to link jellyfin track:" << query.lastError().text();
+        emit databaseError(query.lastError().text());
+        return false;
+    }
+
+    return query.numRowsAffected() > 0;
+}
+
+std::optional<qint64> LibraryDatabase::insertStreamingTrack(const Track &track)
+{
+    if (track.jellyfinId.isEmpty()) {
+        return std::nullopt;
+    }
+
+    QMutexLocker locker(&m_mutex);
+
+    QSqlQuery query(m_db);
+    query.prepare("SELECT id FROM tracks WHERE jellyfin_id = ?");
+    query.addBindValue(track.jellyfinId);
+    if (!query.exec()) {
+        return std::nullopt;
+    }
+    if (query.next()) {
+        return std::nullopt; // already present — callers refresh via updateStreamingTrack
+    }
+
+    // Gap-filling rule: a streaming track dropped into an album that exists
+    // locally inherits that album's grouping fields, so the album views group
+    // it into the same tile instead of emitting a duplicate.
+    QString albumArtist = track.albumArtist;
+    int year = track.year;
+    QString mbAlbumId = track.musicBrainzAlbumId;
+    QString mbAlbumArtistId = track.musicBrainzAlbumArtistId;
+
+    QSqlQuery grouping(m_db);
+    grouping.prepare("SELECT album_artist, year, musicbrainz_albumid, musicbrainz_albumartistid"
+                     " FROM tracks"
+                     " WHERE file_path IS NOT NULL"
+                     " AND TRIM(album) = TRIM(?) COLLATE NOCASE"
+                     " AND (TRIM(COALESCE(NULLIF(album_artist,''), artist)) = TRIM(?) COLLATE NOCASE"
+                     "      OR TRIM(artist) = TRIM(?) COLLATE NOCASE)"
+                     " LIMIT 1");
+    grouping.addBindValue(track.album);
+    grouping.addBindValue(track.albumArtist);
+    grouping.addBindValue(track.artist);
+    if (grouping.exec() && grouping.next()) {
+        const QString inheritedArtist = grouping.value("album_artist").toString();
+        if (!inheritedArtist.isEmpty()) {
+            albumArtist = inheritedArtist;
+        }
+        const int inheritedYear = grouping.value("year").toInt();
+        if (inheritedYear > 0) {
+            year = inheritedYear;
+        }
+        const QString inheritedMbAlbum = grouping.value("musicbrainz_albumid").toString();
+        if (!inheritedMbAlbum.isEmpty()) {
+            mbAlbumId = inheritedMbAlbum;
+        }
+        const QString inheritedMbAlbumArtist =
+            grouping.value("musicbrainz_albumartistid").toString();
+        if (!inheritedMbAlbumArtist.isEmpty()) {
+            mbAlbumArtistId = inheritedMbAlbumArtist;
+        }
+    }
+
+    const qint64 now = QDateTime::currentSecsSinceEpoch();
+    query.prepare(R"(
+        INSERT INTO tracks (
+            file_path, title, artist, album, duration, track_number, disc_number, year,
+            album_artist, composer, genre, bpm, lyrics,
+            musicbrainz_trackid, musicbrainz_artistid, musicbrainz_albumid,
+            musicbrainz_albumartistid, musicbrainz_releasegroupid, musicbrainz_workid,
+            play_count, last_played, skip_count, rating,
+            date_added, date_modified,
+            jellyfin_id, jellyfin_server
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    )");
+
+    query.addBindValue(QVariant()); // file_path — NULL: this row streams
+    query.addBindValue(track.title);
+    query.addBindValue(track.artist);
+    query.addBindValue(track.album);
+    query.addBindValue(track.duration);
+    query.addBindValue(track.trackNumber);
+    query.addBindValue(track.discNumber);
+    query.addBindValue(year);
+    query.addBindValue(albumArtist);
+    query.addBindValue(track.composer);
+    query.addBindValue(track.genre);
+    query.addBindValue(track.bpm);
+    query.addBindValue(track.lyrics);
+    query.addBindValue(track.musicBrainzTrackId);
+    query.addBindValue(track.musicBrainzArtistId);
+    query.addBindValue(mbAlbumId);
+    query.addBindValue(mbAlbumArtistId);
+    query.addBindValue(track.musicBrainzReleaseGroupId);
+    query.addBindValue(track.musicBrainzWorkId);
+    query.addBindValue(track.playCount);
+    query.addBindValue(track.lastPlayed);
+    query.addBindValue(track.skipCount);
+    query.addBindValue(track.rating);
+    query.addBindValue(now);
+    query.addBindValue(now);
+    query.addBindValue(track.jellyfinId);
+    query.addBindValue(track.jellyfinServer.isEmpty() ? QVariant() : track.jellyfinServer);
+
+    if (!query.exec()) {
+        qWarning() << "Failed to insert streaming track:" << query.lastError().text();
+        emit databaseError(query.lastError().text());
+        return std::nullopt;
+    }
+
+    return query.lastInsertId().toLongLong();
+}
+
+bool LibraryDatabase::updateStreamingTrack(const Track &track)
+{
+    if (track.jellyfinId.isEmpty()) {
+        return false;
+    }
+
+    QMutexLocker locker(&m_mutex);
+
+    // Metadata refresh only: file location, cover art and play history are
+    // never touched. Empty/zero incoming values keep the stored ones — a
+    // refresh from Jellyfin must not degrade data the local rows already have.
+    QSqlQuery query(m_db);
+    query.prepare(R"(
+        UPDATE tracks SET
+            title = COALESCE(NULLIF(?, ''), title),
+            artist = COALESCE(NULLIF(?, ''), artist),
+            album = COALESCE(NULLIF(?, ''), album),
+            duration = CASE WHEN ? > 0 THEN ? ELSE duration END,
+            track_number = CASE WHEN ? > 0 THEN ? ELSE track_number END,
+            disc_number = CASE WHEN ? > 0 THEN ? ELSE disc_number END,
+            year = CASE WHEN ? > 0 THEN ? ELSE year END,
+            album_artist = COALESCE(NULLIF(?, ''), album_artist),
+            genre = COALESCE(NULLIF(?, ''), genre),
+            musicbrainz_trackid = COALESCE(NULLIF(?, ''), musicbrainz_trackid),
+            musicbrainz_artistid = COALESCE(NULLIF(?, ''), musicbrainz_artistid),
+            musicbrainz_albumid = COALESCE(NULLIF(?, ''), musicbrainz_albumid),
+            musicbrainz_albumartistid = COALESCE(NULLIF(?, ''), musicbrainz_albumartistid),
+            musicbrainz_releasegroupid = COALESCE(NULLIF(?, ''), musicbrainz_releasegroupid),
+            musicbrainz_workid = COALESCE(NULLIF(?, ''), musicbrainz_workid)
+        WHERE jellyfin_id = ?
+    )");
+
+    query.addBindValue(track.title);
+    query.addBindValue(track.artist);
+    query.addBindValue(track.album);
+    query.addBindValue(track.duration);
+    query.addBindValue(track.duration);
+    query.addBindValue(track.trackNumber);
+    query.addBindValue(track.trackNumber);
+    query.addBindValue(track.discNumber);
+    query.addBindValue(track.discNumber);
+    query.addBindValue(track.year);
+    query.addBindValue(track.year);
+    query.addBindValue(track.albumArtist);
+    query.addBindValue(track.genre);
+    query.addBindValue(track.musicBrainzTrackId);
+    query.addBindValue(track.musicBrainzArtistId);
+    query.addBindValue(track.musicBrainzAlbumId);
+    query.addBindValue(track.musicBrainzAlbumArtistId);
+    query.addBindValue(track.musicBrainzReleaseGroupId);
+    query.addBindValue(track.musicBrainzWorkId);
+    query.addBindValue(track.jellyfinId);
+
+    if (!query.exec()) {
+        qWarning() << "Failed to update streaming track:" << query.lastError().text();
+        emit databaseError(query.lastError().text());
+        return false;
+    }
+
+    return query.numRowsAffected() > 0;
+}
+
+int LibraryDatabase::removeStaleStreamingTracks(const QStringList &jellyfinIdsToKeep)
+{
+    QMutexLocker locker(&m_mutex);
+
+    QStringList placeholders;
+    for (int i = 0; i < jellyfinIdsToKeep.size(); ++i) {
+        placeholders << "?";
+    }
+
+    QSqlQuery query(m_db);
+    if (jellyfinIdsToKeep.isEmpty()) {
+        // Everything streaming is stale.
+        if (!query.exec("DELETE FROM tracks WHERE file_path IS NULL AND jellyfin_id IS NOT NULL")) {
+            qWarning() << "Failed to remove stale streaming tracks:"
+                       << query.lastError().text();
+            return 0;
+        }
+        return query.numRowsAffected();
+    }
+
+    query.prepare(QString("DELETE FROM tracks WHERE file_path IS NULL AND jellyfin_id IS NOT NULL"
+                          " AND jellyfin_id NOT IN (%1)")
+                      .arg(placeholders.join(",")));
+    for (const QString &id : jellyfinIdsToKeep) {
+        query.addBindValue(id);
+    }
+
+    if (!query.exec()) {
+        qWarning() << "Failed to remove stale streaming tracks:" << query.lastError().text();
+        return 0;
+    }
+
+    return query.numRowsAffected();
+}
+
+int LibraryDatabase::reconcileJellyfinTracks()
+{
+    QMutexLocker locker(&m_mutex);
+
+    QSqlQuery query(m_db);
+    if (!query.exec("SELECT * FROM tracks WHERE file_path IS NULL AND jellyfin_id IS NOT NULL")) {
+        return 0;
+    }
+
+    QVector<Track> streaming;
+    while (query.next()) {
+        streaming.append(trackFromQuery(query));
+    }
+    if (streaming.isEmpty()) {
+        return 0;
+    }
+
+    int merged = 0;
+    if (!transaction()) {
+        return 0;
+    }
+
+    QSqlQuery mutate(m_db);
+    for (const Track &s : streaming) {
+        const auto localId = findLocalTrackForJellyfinItemUnlocked(
+            s.title, s.album, s.albumArtist, s.artist, s.trackNumber, s.musicBrainzTrackId);
+        if (!localId.has_value()) {
+            continue;
+        }
+
+        // Free the streaming row's identity FIRST — jellyfin_id is UNIQUE and
+        // stamping the local row while the streaming row still holds it would
+        // violate the constraint and silently skip the merge.
+        mutate.prepare("UPDATE tracks SET jellyfin_id = NULL, jellyfin_server = NULL"
+                       " WHERE id = ?");
+        mutate.addBindValue(s.id);
+        if (!mutate.exec()) {
+            rollback();
+            return 0;
+        }
+
+        // The local row absorbs the streaming row's jellyfin identity.
+        mutate.prepare("UPDATE tracks SET jellyfin_id = ?, jellyfin_server = ?"
+                       " WHERE id = ? AND jellyfin_id IS NULL");
+        mutate.addBindValue(s.jellyfinId);
+        mutate.addBindValue(s.jellyfinServer.isEmpty() ? QVariant() : s.jellyfinServer);
+        mutate.addBindValue(*localId);
+        if (!mutate.exec() || mutate.numRowsAffected() == 0) {
+            continue;
+        }
+
+        // History and playlist membership follow the surviving local row.
+        mutate.prepare("UPDATE playlist_tracks SET track_id = ? WHERE track_id = ?");
+        mutate.addBindValue(*localId);
+        mutate.addBindValue(s.id);
+        mutate.exec();
+
+        mutate.prepare("UPDATE tracks SET play_count = MAX(play_count, ?),"
+                       " last_played = MAX(last_played, ?) WHERE id = ?");
+        mutate.addBindValue(s.playCount);
+        mutate.addBindValue(s.lastPlayed);
+        mutate.addBindValue(*localId);
+        mutate.exec();
+
+        mutate.prepare("DELETE FROM tracks WHERE id = ?");
+        mutate.addBindValue(s.id);
+        if (!mutate.exec()) {
+            rollback();
+            emit databaseError(query.lastError().text());
+            return 0;
+        }
+
+        ++merged;
+    }
+
+    if (!commit()) {
+        rollback();
+        return 0;
+    }
+
+    if (merged > 0) {
+        emit libraryChanged();
+    }
+    return merged;
+}
+
+void LibraryDatabase::setJellyfinVisible(bool visible)
+{
+    {
+        QMutexLocker locker(&m_mutex);
+        if (m_jellyfinVisible == visible) {
+            return;
+        }
+        m_jellyfinVisible = visible;
+    }
+    emit jellyfinVisibilityChanged();
+}
+
+void LibraryDatabase::notifyLibraryChanged()
+{
+    emit libraryChanged();
+}
+
 QStringList LibraryDatabase::getFilePathsInDirectory(const QString &directory) const
 {
     QMutexLocker locker(&m_mutex);
@@ -885,9 +1281,12 @@ QVariantList LibraryDatabase::searchTracks(const QString &queryStr, int limit, i
 
     QString sql = R"(
         SELECT * FROM tracks
-        WHERE title LIKE ? OR artist LIKE ? OR album LIKE ? OR album_artist LIKE ?
-        ORDER BY artist, album, track_number
+        WHERE (title LIKE ? OR artist LIKE ? OR album LIKE ? OR album_artist LIKE ?)
     )";
+    if (!jellyfinVisible()) {
+        sql += QStringLiteral(" AND file_path IS NOT NULL");
+    }
+    sql += QStringLiteral(" ORDER BY artist, album, track_number");
 
     if (limit > 0) {
         sql += " LIMIT ?";
@@ -932,6 +1331,11 @@ QVariantList LibraryDatabase::getAllTracks(const QString &filter, int limit, int
     QString sql = "SELECT * FROM tracks";
     if (!filter.isEmpty()) {
         sql += " WHERE " + filter;
+        if (!jellyfinVisible()) {
+            sql += " AND file_path IS NOT NULL";
+        }
+    } else if (!jellyfinVisible()) {
+        sql += " WHERE file_path IS NOT NULL";
     }
     sql += " ORDER BY artist, album, track_number";
 
@@ -968,7 +1372,7 @@ QStringList LibraryDatabase::getAllTrackFilePaths() const
 
     QStringList paths;
     QSqlQuery query(m_db);
-    if (!query.exec("SELECT file_path FROM tracks ORDER BY file_path")) {
+    if (!query.exec("SELECT file_path FROM tracks WHERE file_path IS NOT NULL ORDER BY file_path")) {
         qWarning() << "Failed to get track paths for GIST analysis:" << query.lastError().text();
         return paths;
     }
@@ -1048,7 +1452,11 @@ QVariantList LibraryDatabase::getTracksByArtist(const QString &artist, int limit
     QVariantList results;
     QSqlQuery query(m_db);
 
-    QString sql = "SELECT * FROM tracks WHERE artist = ? ORDER BY year, album, track_number";
+    QString sql = "SELECT * FROM tracks WHERE artist = ?";
+    if (!jellyfinVisible()) {
+        sql += " AND file_path IS NOT NULL";
+    }
+    sql += " ORDER BY year, album, track_number";
     if (limit > 0) {
         sql += " LIMIT ?";
         if (offset > 0) {
@@ -1099,6 +1507,8 @@ QVariantList LibraryDatabase::getTracksByAlbum(const QString &album,
         sql += " AND musicbrainz_albumid = ?";
     if (year >= 0)
         sql += " AND year = ?";
+    if (!jellyfinVisible())
+        sql += " AND file_path IS NOT NULL";
     sql += " ORDER BY disc_number, track_number, title COLLATE NOCASE";
 
     if (limit > 0) {
@@ -1218,7 +1628,12 @@ QVariantList LibraryDatabase::getAlbumsByArtist(const QString &artist) const
 
     QVariantList results;
     QSqlQuery query(m_db);
-    query.prepare("SELECT * FROM albums WHERE artist = ? ORDER BY year, album");
+    QString sql = "SELECT * FROM albums WHERE artist = ?";
+    if (!jellyfinVisible()) {
+        sql += " AND NOT jellyfin_only";
+    }
+    sql += " ORDER BY year, album";
+    query.prepare(sql);
     query.addBindValue(artist);
 
     if (!query.exec()) {
@@ -1283,7 +1698,11 @@ QVariantList LibraryDatabase::getAllGenres() const
 
     QVariantList results;
     QSqlQuery query(m_db);
-    query.exec("SELECT * FROM genres ORDER BY genre");
+    if (jellyfinVisible()) {
+        query.exec("SELECT * FROM genres ORDER BY genre");
+    } else {
+        query.exec("SELECT * FROM genres WHERE NOT jellyfin_only ORDER BY genre");
+    }
 
     while (query.next()) {
         QVariantMap map;

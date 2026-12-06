@@ -196,6 +196,27 @@ public:
     void incrementSkipCount(qint64 trackId);
     void setRating(qint64 trackId, int rating);
 
+    // Jellyfin library source (schema v3). A track row is local (file_path
+    // set), mapped (file_path + jellyfin_id), or streaming (file_path NULL,
+    // jellyfin_id set). See docs/superpowers/specs/2026-12-05-jellyfin-
+    // library-source-design.md for the lifecycle rules.
+    std::optional<Track> getTrackByJellyfinId(const QString &jellyfinId) const;
+    std::optional<qint64> findLocalTrackForJellyfinItem(
+            const QString &title, const QString &album, const QString &albumArtist,
+            const QString &artist, int trackNumber, const QString &musicBrainzTrackId) const;
+    bool linkJellyfinTrack(qint64 trackId, const QString &jellyfinId,
+                           const QString &jellyfinServer);
+    std::optional<qint64> insertStreamingTrack(const Track &track);
+    bool updateStreamingTrack(const Track &track);
+    int removeStaleStreamingTracks(const QStringList &jellyfinIdsToKeep);
+    int reconcileJellyfinTracks();
+
+    // Streaming rows are hidden from all queries while no Jellyfin session is
+    // active (rows and history stay in the database — disconnect never deletes).
+    void setJellyfinVisible(bool visible);
+    bool jellyfinVisible() const { return m_jellyfinVisible; }
+    void notifyLibraryChanged();
+
     // Transaction helpers
     bool transaction();
     bool commit();
@@ -224,6 +245,8 @@ Q_SIGNALS:
     void trackUpdated(qint64 trackId, const QVariantMap &track);
     void trackRemoved(const QString &filePath);
     void databaseError(const QString &error);
+    void libraryChanged();
+    void jellyfinVisibilityChanged();
 
 protected:
     void createTables();
@@ -243,6 +266,10 @@ public:
     mutable QMutex m_mutex;
 
 private:
+    std::optional<qint64> findLocalTrackForJellyfinItemUnlocked(
+            const QString &title, const QString &album, const QString &albumArtist,
+            const QString &artist, int trackNumber, const QString &musicBrainzTrackId) const;
+    bool m_jellyfinVisible = true;
     int m_schemaVersion = 0;
     QString m_dbPath;
 };

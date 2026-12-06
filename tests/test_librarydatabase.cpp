@@ -192,6 +192,283 @@ private slots:
                                  "SELECT jellyfin_only FROM artists WHERE artist = 'Artist Two'")),
                  1);
     }
+
+    void linksLocalTrackByMusicBrainzId()
+    {
+        LibraryDatabase db;
+        QVERIFY(db.initialize(m_dir.path() + QStringLiteral("/linkmb.db")));
+
+        LibraryDatabase::Track local;
+        local.filePath = m_dir.path() + QStringLiteral("/hannya.flac");
+        local.title = QStringLiteral("HANNYA");
+        local.album = QStringLiteral("浮遊空間");
+        local.artist = QStringLiteral("亜蘭知子");
+        local.albumArtist = QStringLiteral("亜蘭知子");
+        local.musicBrainzTrackId = QStringLiteral("mb1");
+        QVERIFY(db.upsertTrack(local).has_value());
+
+        // MusicBrainz id wins even when every other field differs.
+        const auto found = db.findLocalTrackForJellyfinItem(
+            QStringLiteral("Totally Different Title"), QStringLiteral("Other Album"),
+            QStringLiteral("Other Artist"), QStringLiteral("Other Artist"), 0,
+            QStringLiteral("mb1"));
+        QVERIFY(found.has_value());
+
+        QVERIFY(db.linkJellyfinTrack(*found, QStringLiteral("jf-l1"), QStringLiteral("https://s")));
+        const auto mapped = db.getTrackByJellyfinId(QStringLiteral("jf-l1"));
+        QVERIFY(mapped.has_value());
+        QCOMPARE(mapped->filePath, local.filePath);
+        QCOMPARE(mapped->jellyfinServer, QStringLiteral("https://s"));
+    }
+
+    void linksLocalTrackByNormalizedFallback()
+    {
+        LibraryDatabase db;
+        QVERIFY(db.initialize(m_dir.path() + QStringLiteral("/linkfb.db")));
+
+        LibraryDatabase::Track local;
+        local.filePath = m_dir.path() + QStringLiteral("/natsu.flac");
+        local.title = QStringLiteral("HANNYA");
+        local.album = QStringLiteral("浮遊空間");
+        local.artist = QStringLiteral("亜蘭知子");
+        local.albumArtist = QStringLiteral("亜蘭知子");
+        local.trackNumber = 7;
+        local.year = 1984;
+        QVERIFY(db.upsertTrack(local).has_value());
+
+        // Different case + stray whitespace, no MusicBrainz id on either side.
+        const auto found = db.findLocalTrackForJellyfinItem(
+            QStringLiteral(" hannya "), QStringLiteral(" 浮遊空間 "),
+            QStringLiteral("亜蘭知子"), QStringLiteral("亜蘭知子"), 7, QString());
+        QVERIFY(found.has_value());
+        QCOMPARE(*found, db.getTrackByPath(local.filePath)->id);
+    }
+
+    void insertsStreamingRowWithNullPathAndRejectsDuplicateJellyfinId()
+    {
+        LibraryDatabase db;
+        QVERIFY(db.initialize(m_dir.path() + QStringLiteral("/streamins.db")));
+
+        LibraryDatabase::Track t;
+        t.title = QStringLiteral("Streamed Song");
+        t.artist = QStringLiteral("Artist S");
+        t.album = QStringLiteral("Album S");
+        t.albumArtist = QStringLiteral("Artist S");
+        t.jellyfinId = QStringLiteral("jf-s1");
+        t.jellyfinServer = QStringLiteral("https://s");
+        const auto id = db.insertStreamingTrack(t);
+        QVERIFY(id.has_value());
+
+        const auto back = db.getTrackByJellyfinId(QStringLiteral("jf-s1"));
+        QVERIFY(back.has_value());
+        QVERIFY(back->filePath.isEmpty());
+        QCOMPARE(back->id, *id);
+
+        LibraryDatabase::Track dup = t;
+        dup.title = QStringLiteral("Other Song");
+        QVERIFY(!db.insertStreamingTrack(dup).has_value());
+    }
+
+    void insertsStreamingRowInheritingAlbumGrouping()
+    {
+        LibraryDatabase db;
+        QVERIFY(db.initialize(m_dir.path() + QStringLiteral("/inherit.db")));
+
+        LibraryDatabase::Track local;
+        local.filePath = m_dir.path() + QStringLiteral("/yuuutsu.flac");
+        local.title = QStringLiteral("Dilemma: Nijugo Sai No Yuutsu");
+        local.artist = QStringLiteral("亜蘭知子");
+        local.album = QStringLiteral("浮遊空間");
+        local.albumArtist = QStringLiteral("亜蘭知子");
+        local.year = 1984;
+        local.musicBrainzAlbumId = QStringLiteral("mba1");
+        local.musicBrainzAlbumArtistId = QStringLiteral("mbaa1");
+        QVERIFY(db.upsertTrack(local).has_value());
+
+        LibraryDatabase::Track stream;
+        stream.title = QStringLiteral("Hito Natsu No Tapestry");
+        stream.artist = QStringLiteral("亜蘭知子");
+        stream.album = QStringLiteral(" 浮遊空間 ");   // stray whitespace, like the server sends
+        stream.albumArtist = QStringLiteral("亜蘭知子");
+        stream.jellyfinId = QStringLiteral("jf-i1");
+        stream.jellyfinServer = QStringLiteral("https://s");
+        const auto id = db.insertStreamingTrack(stream);
+        QVERIFY(id.has_value());
+
+        const auto back = db.getTrackByJellyfinId(QStringLiteral("jf-i1"));
+        QVERIFY(back.has_value());
+        QCOMPARE(back->year, 1984);
+        QCOMPARE(back->musicBrainzAlbumId, QStringLiteral("mba1"));
+        QCOMPARE(back->musicBrainzAlbumArtistId, QStringLiteral("mbaa1"));
+        QCOMPARE(back->albumArtist, QStringLiteral("亜蘭知子"));
+    }
+
+    void updateStreamingTrackPreservesFileAndHistory()
+    {
+        LibraryDatabase db;
+        QVERIFY(db.initialize(m_dir.path() + QStringLiteral("/updstr.db")));
+
+        LibraryDatabase::Track mapped;
+        mapped.filePath = m_dir.path() + QStringLiteral("/downloaded.flac");
+        mapped.title = QStringLiteral("Midnight Pretenders");
+        mapped.artist = QStringLiteral("亜蘭知子");
+        mapped.album = QStringLiteral("浮遊空間");
+        mapped.jellyfinId = QStringLiteral("jf-m1");
+        mapped.jellyfinServer = QStringLiteral("https://s");
+        mapped.playCount = 5;
+        mapped.lastPlayed = 1000;
+        QVERIFY(db.upsertTrack(mapped).has_value());
+
+        LibraryDatabase::Track updated;
+        updated.title = QStringLiteral("Midnight Pretenders (Remastered)");
+        updated.artist = QStringLiteral("亜蘭知子");
+        updated.album = QStringLiteral("浮遊空間");
+        updated.duration = 344000;
+        updated.jellyfinId = QStringLiteral("jf-m1");
+        updated.jellyfinServer = QStringLiteral("https://s");
+        QVERIFY(db.updateStreamingTrack(updated));
+
+        const auto back = db.getTrackByJellyfinId(QStringLiteral("jf-m1"));
+        QVERIFY(back.has_value());
+        QCOMPARE(back->filePath, mapped.filePath);      // file location survives
+        QCOMPARE(back->playCount, 5);                    // history survives
+        QCOMPARE(back->lastPlayed, qint64(1000));
+        QCOMPARE(back->title, QStringLiteral("Midnight Pretenders (Remastered)"));
+        QCOMPARE(back->duration, qint64(344000));
+    }
+
+    void removeStaleStreamingTracksSparesLocalAndMapped()
+    {
+        LibraryDatabase db;
+        QVERIFY(db.initialize(m_dir.path() + QStringLiteral("/stale.db")));
+
+        LibraryDatabase::Track local;
+        local.filePath = m_dir.path() + QStringLiteral("/plain.flac");
+        local.title = QStringLiteral("Plain Local");
+        local.artist = QStringLiteral("A");
+        local.album = QStringLiteral("AL");
+        QVERIFY(db.upsertTrack(local).has_value());
+
+        LibraryDatabase::Track mapped;
+        mapped.filePath = m_dir.path() + QStringLiteral("/mapped.flac");
+        mapped.title = QStringLiteral("Mapped");
+        mapped.artist = QStringLiteral("A");
+        mapped.album = QStringLiteral("AL");
+        mapped.jellyfinId = QStringLiteral("jf-keep1");
+        mapped.jellyfinServer = QStringLiteral("https://s");
+        QVERIFY(db.upsertTrack(mapped).has_value());
+
+        LibraryDatabase::Track keep;
+        keep.title = QStringLiteral("Keep Streaming");
+        keep.artist = QStringLiteral("A");
+        keep.album = QStringLiteral("AL");
+        keep.jellyfinId = QStringLiteral("jf-keep2");
+        keep.jellyfinServer = QStringLiteral("https://s");
+        QVERIFY(db.insertStreamingTrack(keep).has_value());
+
+        LibraryDatabase::Track gone;
+        gone.title = QStringLiteral("Gone Streaming");
+        gone.artist = QStringLiteral("A");
+        gone.album = QStringLiteral("AL");
+        gone.jellyfinId = QStringLiteral("jf-gone");
+        gone.jellyfinServer = QStringLiteral("https://s");
+        QVERIFY(db.insertStreamingTrack(gone).has_value());
+
+        QCOMPARE(db.removeStaleStreamingTracks(
+                     {QStringLiteral("jf-keep1"), QStringLiteral("jf-keep2")}),
+                 1);
+        QVERIFY(db.getTrackByPath(local.filePath).has_value());
+        QVERIFY(db.getTrackByJellyfinId(QStringLiteral("jf-keep1")).has_value());
+        QVERIFY(db.getTrackByJellyfinId(QStringLiteral("jf-keep2")).has_value());
+        QVERIFY(!db.getTrackByJellyfinId(QStringLiteral("jf-gone")).has_value());
+    }
+
+    void reconcileFoldsStreamingRowIntoLaterLocalRow()
+    {
+        LibraryDatabase db;
+        QVERIFY(db.initialize(m_dir.path() + QStringLiteral("/reconcile.db")));
+
+        // The track was streamed first (history accrued), then the file
+        // appeared in a scanned folder.
+        LibraryDatabase::Track stream;
+        stream.title = QStringLiteral("Song S");
+        stream.artist = QStringLiteral("Artist S");
+        stream.album = QStringLiteral("Album S");
+        stream.albumArtist = QStringLiteral("Artist S");
+        stream.jellyfinId = QStringLiteral("jf-r1");
+        stream.jellyfinServer = QStringLiteral("https://s");
+        stream.playCount = 3;
+        stream.lastPlayed = 500;
+        const auto streamId = db.insertStreamingTrack(stream);
+        QVERIFY(streamId.has_value());
+
+        {
+            QSqlQuery q(db.m_db);
+            QVERIFY(q.exec(QStringLiteral(
+                "INSERT INTO playlists (name, created, modified) VALUES ('P', 0, 0)")));
+            QVERIFY(q.exec(QStringLiteral(
+                "INSERT INTO playlist_tracks (playlist_id, track_id, position) VALUES (1, %1, 0)")
+                                 .arg(*streamId)));
+        }
+
+        LibraryDatabase::Track local;
+        local.filePath = m_dir.path() + QStringLiteral("/songs.flac");
+        local.title = QStringLiteral("Song S");
+        local.artist = QStringLiteral("Artist S");
+        local.album = QStringLiteral("Album S");
+        local.albumArtist = QStringLiteral("Artist S");
+        local.playCount = 1;
+        const auto localId = db.upsertTrack(local);
+        QVERIFY(localId.has_value());
+
+        QCOMPARE(db.reconcileJellyfinTracks(), 1);
+
+        const auto merged = db.getTrackByJellyfinId(QStringLiteral("jf-r1"));
+        QVERIFY(merged.has_value());
+        QCOMPARE(merged->id, *localId);
+        QCOMPARE(merged->filePath, local.filePath);
+        QCOMPARE(merged->playCount, 3);                  // MAX(local, streaming)
+        QCOMPARE(merged->lastPlayed, qint64(500));
+        QCOMPARE(scalar(db, QStringLiteral(
+                                 "SELECT track_id FROM playlist_tracks WHERE playlist_id = 1")),
+                 *localId);
+        QCOMPARE(scalar(db, QStringLiteral("SELECT COUNT(*) FROM tracks WHERE title = 'Song S'")), 1);
+        QCOMPARE(db.reconcileJellyfinTracks(), 0);       // converged
+    }
+
+    void visibilityFlagFiltersTrackQueries()
+    {
+        LibraryDatabase db;
+        QVERIFY(db.initialize(m_dir.path() + QStringLiteral("/visfilt.db")));
+
+        LibraryDatabase::Track local;
+        local.filePath = m_dir.path() + QStringLiteral("/v.flac");
+        local.title = QStringLiteral("Local Visible");
+        local.artist = QStringLiteral("A");
+        local.album = QStringLiteral("AL");
+        QVERIFY(db.upsertTrack(local).has_value());
+
+        LibraryDatabase::Track stream;
+        stream.title = QStringLiteral("Streamed Hidden");
+        stream.artist = QStringLiteral("A");
+        stream.album = QStringLiteral("AL");
+        stream.jellyfinId = QStringLiteral("jf-v1");
+        stream.jellyfinServer = QStringLiteral("https://s");
+        QVERIFY(db.insertStreamingTrack(stream).has_value());
+
+        QCOMPARE(db.getAllTracks().size(), 2);
+        // Both rows share artist "A" — the search term matches either.
+        QCOMPARE(db.searchTracks(QStringLiteral("A")).size(), 2);
+
+        db.setJellyfinVisible(false);
+        QCOMPARE(db.getAllTracks().size(), 1);
+        QCOMPARE(db.searchTracks(QStringLiteral("A")).size(), 1);
+        QCOMPARE(db.getAllTracks().first().toMap().value(QStringLiteral("title")).toString(),
+                 QStringLiteral("Local Visible"));
+
+        db.setJellyfinVisible(true);
+        QCOMPARE(db.getAllTracks().size(), 2);
+    }
 };
 
 QTEST_GUILESS_MAIN(TestLibraryDatabase)
