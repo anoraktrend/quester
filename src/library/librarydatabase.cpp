@@ -584,6 +584,15 @@ QVariantMap LibraryDatabase::trackToMap(const Track &track) const
 
     map["jellyfinId"] = track.jellyfinId;
     map["jellyfinServer"] = track.jellyfinServer;
+    // What QueueManager plays: the local file when present, otherwise the
+    // Jellyfin stream of the mapped item.
+    if (!track.filePath.isEmpty()) {
+        map["playbackUrl"] = QUrl::fromLocalFile(track.filePath).toString();
+    } else if (!track.jellyfinId.isEmpty()) {
+        map["playbackUrl"] = QStringLiteral("jellyfin://") + track.jellyfinId;
+    } else {
+        map["playbackUrl"] = QString();
+    }
 
     return map;
 }

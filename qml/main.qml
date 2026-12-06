@@ -63,6 +63,7 @@ Kirigami.ApplicationWindow {
                 album: t.album,
                 coverArtPath: t.coverArtPath,
                 duration: t.duration,
+                url: t.playbackUrl,
                 filePath: t.filePath,
                 trackNumber: t.trackNumber,
                 discNumber: t.discNumber,
@@ -86,6 +87,7 @@ Kirigami.ApplicationWindow {
                 album: t.album,
                 coverArtPath: t.coverArtPath,
                 duration: t.duration,
+                url: t.playbackUrl,
                 filePath: t.filePath,
                 trackNumber: t.trackNumber,
                 discNumber: t.discNumber,
@@ -1105,7 +1107,7 @@ Kirigami.ApplicationWindow {
 
                     MouseArea {
                         anchors.fill: parent
-                        onClicked: QueueManager.playNow(Qt.resolvedUrl("file://" + model.filePath), {
+                        onClicked: QueueManager.playNow(model.playbackUrl, {
                             title: model.title,
                             artist: model.artist,
                             album: model.album,
@@ -1171,7 +1173,7 @@ Kirigami.ApplicationWindow {
                             flat: true
                             ToolTip.visible: hovered
                             ToolTip.text: qsTr("Add to Queue")
-                            onClicked: QueueManager.addToQueue(Qt.resolvedUrl("file://" + model.filePath), {
+                            onClicked: QueueManager.addToQueue(model.playbackUrl, {
                                 title: model.title,
                                 artist: model.artist,
                                 album: model.album,
@@ -2212,7 +2214,7 @@ Kirigami.ApplicationWindow {
                                 if (mouse.button === Qt.RightButton) {
                                     trackContextMenu.popup()
                                 } else {
-                                    QueueManager.playNow(Qt.resolvedUrl("file://" + model.filePath), {
+                                    QueueManager.playNow(model.playbackUrl, {
                                         title: model.title,
                                         artist: model.artist,
                                         album: model.album,
@@ -2229,7 +2231,7 @@ Kirigami.ApplicationWindow {
 
                                 MenuItem {
                                     text: qsTr("Play Now")
-                                    onTriggered: QueueManager.playNow(Qt.resolvedUrl("file://" + model.filePath), {
+                                    onTriggered: QueueManager.playNow(model.playbackUrl, {
                                         title: model.title,
                                         artist: model.artist,
                                         album: model.album,
@@ -2241,7 +2243,7 @@ Kirigami.ApplicationWindow {
                                 }
                                 MenuItem {
                                     text: qsTr("Add to Queue")
-                                    onTriggered: QueueManager.addToQueue(Qt.resolvedUrl("file://" + model.filePath), {
+                                    onTriggered: QueueManager.addToQueue(model.playbackUrl, {
                                         title: model.title,
                                         artist: model.artist,
                                         album: model.album,

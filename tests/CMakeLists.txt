@@ -9,3 +9,9 @@ add_executable(test_jellyfinclient test_jellyfinclient.cpp)
 target_link_libraries(test_jellyfinclient PRIVATE Qt6::Test Qt6::Network Qt6::Sql QuesterLibrary)
 target_include_directories(test_jellyfinclient PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
 add_test(NAME test_jellyfinclient COMMAND test_jellyfinclient)
+
+add_executable(test_queuemanager test_queuemanager.cpp)
+target_link_libraries(test_queuemanager
+    PRIVATE Qt6::Test Qt6::Network Qt6::Sql Qt6::Multimedia QuesterPlayer QuesterLibrary)
+target_include_directories(test_queuemanager PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+add_test(NAME test_queuemanager COMMAND test_queuemanager)

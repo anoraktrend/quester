@@ -1,5 +1,6 @@
 #include "qtrackmodel.h"
 #include "librarydatabase.h"
+#include <QUrl>
 #include <QSqlQuery>
 #include <QSqlRecord>
 #include <QDebug>
@@ -21,7 +22,8 @@ QTrackModel::QTrackModel(LibraryDatabase *database, QObject *parent)
             album_artist, composer, genre, bpm,
             cover_art_path,
             musicbrainz_trackid, musicbrainz_artistid, musicbrainz_albumid,
-            play_count, last_played, rating
+            play_count, last_played, rating,
+            jellyfin_id
         FROM tracks
     )";
 
@@ -157,6 +159,8 @@ QHash<int, QByteArray> QTrackModel::roleNames() const
     roles[PlayCountRole] = "playCount";
     roles[LastPlayedRole] = "lastPlayed";
     roles[RatingRole] = "rating";
+    roles[JellyfinIdRole] = "jellyfinId";
+    roles[PlaybackUrlRole] = "playbackUrl";
     return roles;
 }
 
@@ -192,8 +196,27 @@ QVariant QTrackModel::data(const QModelIndex &index, int role) const
         {MusicBrainzAlbumIdRole, "musicbrainz_albumid"},
         {PlayCountRole, "play_count"},
         {LastPlayedRole, "last_played"},
-        {RatingRole, "rating"}
+        {RatingRole, "rating"},
+        {JellyfinIdRole, "jellyfin_id"}
     };
+
+    if (role == PlaybackUrlRole) {
+        // The local file when present, otherwise the Jellyfin stream marker
+        // QueueManager resolves at play time.
+        const int filePathColumn = columnIndexForName(QStringLiteral("file_path"));
+        const int jellyfinIdColumn = columnIndexForName(QStringLiteral("jellyfin_id"));
+        if (filePathColumn < 0 || jellyfinIdColumn < 0) {
+            return QVariant();
+        }
+        const QString filePath = QSqlQueryModel::data(index.siblingAtColumn(filePathColumn),
+                                                      Qt::DisplayRole).toString();
+        if (!filePath.isEmpty()) {
+            return QUrl::fromLocalFile(filePath).toString();
+        }
+        const QString jellyfinId = QSqlQueryModel::data(index.siblingAtColumn(jellyfinIdColumn),
+                                                        Qt::DisplayRole).toString();
+        return jellyfinId.isEmpty() ? QVariant() : QStringLiteral("jellyfin://") + jellyfinId;
+    }
 
     auto it = roleToColumn.find(role);
     if (it != roleToColumn.end()) {

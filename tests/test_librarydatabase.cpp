@@ -525,6 +525,43 @@ private slots:
         QVERIFY(!db.getTrackByPath(absent.filePath).has_value());
         QVERIFY(db.getTrackByPath(present.filePath).has_value());
     }
+
+    void trackToMapExposesPlaybackUrlAndJellyfinId()
+    {
+        LibraryDatabase db;
+        QVERIFY(db.initialize(m_dir.path() + QStringLiteral("/playurl.db")));
+
+        LibraryDatabase::Track local;
+        local.filePath = m_dir.path() + QStringLiteral("/local.flac");
+        local.title = QStringLiteral("Local");
+        local.artist = QStringLiteral("A");
+        local.album = QStringLiteral("AL");
+        const auto localId = db.upsertTrack(local);
+        QVERIFY(localId.has_value());
+
+        const auto localBack = db.getTrack(*localId);
+        QVERIFY(localBack.has_value());
+        const QVariantMap localMap = db.trackToMap(*localBack);
+        QCOMPARE(localMap.value(QStringLiteral("playbackUrl")).toString(),
+                 QUrl::fromLocalFile(local.filePath).toString());
+        QVERIFY(localMap.value(QStringLiteral("jellyfinId")).toString().isEmpty());
+
+        LibraryDatabase::Track stream;
+        stream.title = QStringLiteral("Streamed");
+        stream.artist = QStringLiteral("A");
+        stream.album = QStringLiteral("AL");
+        stream.jellyfinId = QStringLiteral("jf-p1");
+        stream.jellyfinServer = QStringLiteral("https://s");
+        QVERIFY(db.insertStreamingTrack(stream).has_value());
+
+        const auto streamBack = db.getTrackByJellyfinId(QStringLiteral("jf-p1"));
+        QVERIFY(streamBack.has_value());
+        const QVariantMap streamMap = db.trackToMap(*streamBack);
+        QCOMPARE(streamMap.value(QStringLiteral("playbackUrl")).toString(),
+                 QStringLiteral("jellyfin://jf-p1"));
+        QCOMPARE(streamMap.value(QStringLiteral("jellyfinId")).toString(),
+                 QStringLiteral("jf-p1"));
+    }
 };
 
 QTEST_GUILESS_MAIN(TestLibraryDatabase)

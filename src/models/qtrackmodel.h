@@ -32,7 +32,9 @@ public:
         MusicBrainzAlbumIdRole,
         PlayCountRole,
         LastPlayedRole,
-        RatingRole
+        RatingRole,
+        JellyfinIdRole,
+        PlaybackUrlRole
     };
     Q_ENUM(Roles)
 

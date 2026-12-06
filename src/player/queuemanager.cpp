@@ -1,7 +1,9 @@
 #include "queuemanager.h"
 #include "mediaplayermanager.h"
 #include "gistaudioanalyzer.h"
+#include "jellyfinclient.h"
 #include "librarydatabase.h"
+#include <QFile>
 #include <QSettings>
 #include <QFileInfo>
 #include <QJsonDocument>
@@ -643,10 +645,60 @@ void QueueManager::loadQueue()
     if (m_currentIndex != -1 && m_currentIndex < m_queue.size()) {
         const QueueItem &item = m_queue[m_currentIndex];
         m_player->setMetadata(item.metadata);
-        if (item.url.isValid())
-            m_player->setSource(item.url);
+        const QUrl resolved = resolvePlaybackUrl(item);
+        if (resolved.isValid())
+            m_player->setSource(resolved);
         emit currentItemChanged(itemToMap(item));
     }
+}
+
+QUrl QueueManager::resolvePlaybackUrl(const QueueItem &item) const
+{
+    // 1. A known track row: play the local file when it exists, else the
+    //    Jellyfin stream of the mapped item.
+    if (item.trackId >= 0 && m_database) {
+        if (const auto track = m_database->getTrack(item.trackId)) {
+            if (!track->filePath.isEmpty() && QFile::exists(track->filePath)) {
+                return QUrl::fromLocalFile(track->filePath);
+            }
+            if (!track->jellyfinId.isEmpty() && !track->jellyfinServer.isEmpty()) {
+                return JellyfinClient::buildStreamUrl(track->jellyfinServer, track->jellyfinId);
+            }
+        }
+    }
+
+    // 2. jellyfin:// marker URLs (streaming rows enqueued from QML).
+    if (item.url.scheme() == QLatin1String("jellyfin")) {
+        const QString itemId = item.url.host();
+        if (m_database) {
+            if (const auto track = m_database->getTrackByJellyfinId(itemId)) {
+                if (!track->filePath.isEmpty() && QFile::exists(track->filePath)) {
+                    return QUrl::fromLocalFile(track->filePath);
+                }
+                if (!track->jellyfinServer.isEmpty()) {
+                    return JellyfinClient::buildStreamUrl(track->jellyfinServer,
+                                                          track->jellyfinId);
+                }
+            }
+        }
+        return item.url;
+    }
+
+    // 3. A demoted row: the local file is gone but the metadata still carries
+    //    the Jellyfin identity.
+    const QString metadataJellyfinId =
+        item.metadata.value(QStringLiteral("jellyfinId")).toString();
+    if (!metadataJellyfinId.isEmpty() && m_database) {
+        if (const auto track = m_database->getTrackByJellyfinId(metadataJellyfinId)) {
+            if (!track->jellyfinServer.isEmpty()) {
+                return JellyfinClient::buildStreamUrl(track->jellyfinServer,
+                                                      track->jellyfinId);
+            }
+        }
+    }
+
+    // 4. Unknown — today's behavior.
+    return item.url;
 }
 
 void QueueManager::playCurrent()
@@ -659,9 +711,10 @@ void QueueManager::playCurrent()
     // Publish metadata (drives MPRIS + now-playing display)
     m_player->setMetadata(item.metadata);
 
-    // Play the URL
-    if (item.url.isValid()) {
-        m_player->setSource(item.url);
+    // Play the resolved URL (local file, else the Jellyfin stream)
+    const QUrl resolved = resolvePlaybackUrl(item);
+    if (resolved.isValid()) {
+        m_player->setSource(resolved);
         m_player->play();
     }
 

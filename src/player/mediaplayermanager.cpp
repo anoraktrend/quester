@@ -182,6 +182,9 @@ void MediaPlayerManager::setAudioOutputDevice(const QByteArray &deviceId)
 void MediaPlayerManager::setSource(const QUrl &url)
 {
     m_player->setSource(url);
+    // Makes the previously-declared signal live: consumers (tests, future
+    // listeners) see the RESOLVED source after per-track playback resolution.
+    emit currentMediaChanged(url, m_currentMetadata);
 }
 
 void MediaPlayerManager::setMetadata(const QVariantMap &metadata)

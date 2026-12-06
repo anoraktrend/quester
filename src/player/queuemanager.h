@@ -129,6 +129,7 @@ private:
     QHash<QString, qint64> m_gistFeatureMtimes;
 
     void playCurrent();
+    QUrl resolvePlaybackUrl(const QueueItem &item) const;
     void updateShuffleIndices();
     void updateGistShuffleIndices();
     void analyzeQueueTracks();
