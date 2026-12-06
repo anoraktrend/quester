@@ -152,6 +152,8 @@ add_library(QuesterLibrary SHARED
     src/library/medialibraryscanner.cpp
     src/library/coverartprovider.cpp
     src/library/musicbrainzlookup.cpp
+    src/library/jellyfinclient.cpp
+    src/library/jellyfinclient.h
 )
 
 target_include_directories(QuesterLibrary
