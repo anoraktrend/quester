@@ -7,6 +7,7 @@
 #include "library/medialibraryscanner.h"
 #include "library/coverartprovider.h"
 #include "library/musicbrainzlookup.h"
+#include "library/jellyfinclient.h"
 #include "statistics.h"
 #include "player/mediaplayermanager.h"
 #include "player/queuemanager.h"
@@ -479,6 +480,7 @@ auto main(int argc, char *argv[]) -> int
     CoverArtProvider coverArtProvider;
     MediaLibraryScanner libraryScanner(&libraryDatabase, &coverArtProvider);
     MusicBrainzLookup musicBrainzLookup;
+    JellyfinClient jellyfinClient(&libraryDatabase);
     MediaPlayerManager mediaPlayerManager;
     QueueManager queueManager(&mediaPlayerManager, &libraryDatabase);
     PlaylistManager playlistManager(&libraryDatabase);
@@ -511,6 +513,14 @@ auto main(int argc, char *argv[]) -> int
                      [&libraryDatabase]() { libraryDatabase.reconcileJellyfinTracks(); },
                      Qt::QueuedConnection);
 
+    // Streaming rows hide while no Jellyfin session is active.
+    QObject::connect(&jellyfinClient, &JellyfinClient::connectionChanged, &libraryDatabase,
+                     [&libraryDatabase, &jellyfinClient]() {
+                         libraryDatabase.setJellyfinVisible(jellyfinClient.connected());
+                     });
+    // Sync shortly after startup when a session was restored.
+    QTimer::singleShot(500, &jellyfinClient, &JellyfinClient::syncLibrary);
+
     QObject::connect(&playlistManager, &PlaylistManager::playlistCreated, &playlistModel,
                      [&playlistModel](qint64, const QString &) { playlistModel.refresh(); },
                      Qt::QueuedConnection);
@@ -527,6 +537,7 @@ auto main(int argc, char *argv[]) -> int
     qmlRegisterSingletonInstance("net.helltop.quester", 1, 0, "MediaLibraryScanner", &libraryScanner);
     qmlRegisterSingletonInstance("net.helltop.quester", 1, 0, "CoverArtProvider", &coverArtProvider);
     qmlRegisterSingletonInstance("net.helltop.quester", 1, 0, "MusicBrainzLookup", &musicBrainzLookup);
+    qmlRegisterSingletonInstance("net.helltop.quester", 1, 0, "JellyfinClient", &jellyfinClient);
     qmlRegisterSingletonInstance("net.helltop.quester", 1, 0, "MediaPlayerManager", &mediaPlayerManager);
     qmlRegisterSingletonInstance("net.helltop.quester", 1, 0, "QueueManager", &queueManager);
     qmlRegisterSingletonInstance("net.helltop.quester", 1, 0, "PlaylistManager", &playlistManager);
@@ -544,6 +555,7 @@ auto main(int argc, char *argv[]) -> int
     engine.rootContext()->setContextProperty(QStringLiteral("libraryScanner"), &libraryScanner);
     engine.rootContext()->setContextProperty(QStringLiteral("coverArtProvider"), &coverArtProvider);
     engine.rootContext()->setContextProperty(QStringLiteral("musicBrainzLookup"), &musicBrainzLookup);
+    engine.rootContext()->setContextProperty(QStringLiteral("jellyfinClient"), &jellyfinClient);
     engine.rootContext()->setContextProperty(QStringLiteral("mediaPlayerManager"), &mediaPlayerManager);
     engine.rootContext()->setContextProperty(QStringLiteral("queueManager"), &queueManager);
     engine.rootContext()->setContextProperty(QStringLiteral("playlistManager"), &playlistManager);

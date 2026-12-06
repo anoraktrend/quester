@@ -356,6 +356,13 @@ void LibraryDatabase::runMigrations()
         query.finish();
 
         if (!hasJellyfinColumns) {
+            // The artists/albums/genres views reference tracks — DROP TABLE
+            // leaves them dangling and the rename's schema reparse then fails
+            // with "error in view …". Drop them; createViews() (called right
+            // after this migration) recreates them against the new table.
+            query.exec("DROP VIEW IF EXISTS albums;");
+            query.exec("DROP VIEW IF EXISTS artists;");
+            query.exec("DROP VIEW IF EXISTS genres;");
             query.exec("PRAGMA foreign_keys = OFF;");
             if (!query.exec("BEGIN IMMEDIATE;")) {
                 qWarning() << "Failed to begin v3 migration:" << query.lastError().text();

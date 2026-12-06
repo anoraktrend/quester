@@ -52,6 +52,19 @@ class TestLibraryDatabase : public QObject {
             " PRIMARY KEY (playlist_id, track_id),"
             " FOREIGN KEY (playlist_id) REFERENCES playlists(id) ON DELETE CASCADE,"
             " FOREIGN KEY (track_id) REFERENCES tracks(id) ON DELETE CASCADE)")));
+        // The v2 schema shipped with views over tracks — they must survive
+        // (or at least not break) the v3 table rebuild.
+        QVERIFY(q.exec(QStringLiteral(
+            "CREATE VIEW IF NOT EXISTS artists AS"
+            " SELECT artist, musicbrainz_artistid, COUNT(DISTINCT album) as album_count,"
+            " COUNT(*) as track_count, MIN(year) as first_year, MAX(year) as last_year"
+            " FROM tracks WHERE artist != '' GROUP BY artist, musicbrainz_artistid;")));
+        QVERIFY(q.exec(QStringLiteral(
+            "CREATE VIEW IF NOT EXISTS albums AS"
+            " SELECT album, artist, album_artist, musicbrainz_albumid, musicbrainz_albumartistid,"
+            " year, COUNT(*) as track_count, SUM(duration) as total_duration,"
+            " MAX(cover_art_path) as cover_art_path, MIN(file_path) as file_path, MIN(id) as track_id"
+            " FROM tracks WHERE album != '' GROUP BY album, artist, album_artist, musicbrainz_albumid, year;")));
         QVERIFY(q.exec(QStringLiteral(
             "INSERT INTO tracks (file_path, title, artist, album, year, musicbrainz_trackid,"
             " play_count, date_added, date_modified) VALUES"
