@@ -430,11 +430,25 @@ void MediaLibraryScanner::processDirectory(const QString &directory, bool recurs
         result.filesFound++;
     }
 
-    // Remove tracks that no longer exist (using background connection)
+    // Remove tracks that no longer exist (using background connection).
+    // Rows carrying a Jellyfin identity are demoted to streaming instead of
+    // deleted — the remote copy keeps the track alive, history intact.
     for (const QString &oldPath : existingSet) {
         if (!seenPaths.contains(oldPath)) {
             QSqlQuery query(db);
-            query.prepare("DELETE FROM tracks WHERE file_path = ?");
+            query.prepare("UPDATE tracks SET file_path = NULL, file_hash = NULL,"
+                          " file_size = 0, file_mtime = 0"
+                          " WHERE file_path = ? AND jellyfin_id IS NOT NULL");
+            query.addBindValue(oldPath);
+            const bool demoted = query.exec() && query.numRowsAffected() > 0;
+            if (demoted) {
+                QMetaObject::invokeMethod(this, [this, oldPath]() {
+                    emit fileRemoved(oldPath);
+                }, Qt::QueuedConnection);
+                continue;
+            }
+
+            query.prepare("DELETE FROM tracks WHERE file_path = ? AND jellyfin_id IS NULL");
             query.addBindValue(oldPath);
             if (query.exec() && query.numRowsAffected() > 0) {
                 result.filesRemoved++;

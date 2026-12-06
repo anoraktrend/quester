@@ -41,6 +41,7 @@ class JellyfinClient : public QObject {
     Q_PROPERTY(bool connected READ connected NOTIFY connectionChanged)
     Q_PROPERTY(bool syncing READ syncing NOTIFY syncingChanged)
     Q_PROPERTY(QString username READ username NOTIFY connectionChanged)
+    Q_PROPERTY(QString serverUrl READ serverUrl NOTIFY connectionChanged)
 
 public:
     explicit JellyfinClient(LibraryDatabase *database, QObject *parent = nullptr);
@@ -76,6 +77,7 @@ private:
     void authenticateAndThen(std::function<void(bool, const QString &)> continuation);
     bool handleReply(QNetworkReply *reply, QJsonDocument *document, QString *error) const;
     void getJson(const QString &path, const JsonCallback &callback);
+    void getJsonImpl(const QString &path, const JsonCallback &callback, bool allowReauth);
     QNetworkRequest createRequest(const QString &path) const;
     void loadSettings();
     void saveSettings() const;
@@ -109,5 +111,7 @@ private:
     int m_coversInFlight = 0;
     int m_nextStartIndex = 0;
     bool m_tracksRequested = false;
+    bool m_matchIndexValid = false;
+    LibraryDatabase::LocalTrackMatchIndex m_matchIndex;
     QHash<QString, QString> m_albumCovers; // albumId → cached cover file path
 };

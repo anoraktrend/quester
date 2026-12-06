@@ -539,6 +539,41 @@ private slots:
         QVERIFY(db.getTrackByPath(present.filePath).has_value());
     }
 
+    void removeTrackDemotesMappedRowInsteadOfDeleting()
+    {
+        LibraryDatabase db;
+        QVERIFY(db.initialize(m_dir.path() + QStringLiteral("/rmdemote.db")));
+
+        LibraryDatabase::Track mapped;
+        mapped.filePath = m_dir.path() + QStringLiteral("/gone.flac");
+        mapped.title = QStringLiteral("Vanished");
+        mapped.artist = QStringLiteral("A");
+        mapped.album = QStringLiteral("AL");
+        mapped.jellyfinId = QStringLiteral("jf-r1");
+        mapped.jellyfinServer = QStringLiteral("https://s");
+        mapped.playCount = 4;
+        QVERIFY(db.upsertTrack(mapped).has_value());
+
+        // The file-watcher delete path lands here: the local file is gone but
+        // the Jellyfin identity keeps the track (and its history) alive.
+        QVERIFY(db.removeTrack(mapped.filePath));
+
+        const auto demoted = db.getTrackByJellyfinId(QStringLiteral("jf-r1"));
+        QVERIFY(demoted.has_value());
+        QVERIFY(demoted->filePath.isEmpty());
+        QCOMPARE(demoted->playCount, 4);
+
+        // A pure-local row is deleted as before.
+        LibraryDatabase::Track local;
+        local.filePath = m_dir.path() + QStringLiteral("/plain.flac");
+        local.title = QStringLiteral("Plain");
+        local.artist = QStringLiteral("A");
+        local.album = QStringLiteral("AL");
+        QVERIFY(db.upsertTrack(local).has_value());
+        QVERIFY(db.removeTrack(local.filePath));
+        QVERIFY(!db.getTrackByPath(local.filePath).has_value());
+    }
+
     void trackToMapExposesPlaybackUrlAndJellyfinId()
     {
         LibraryDatabase db;

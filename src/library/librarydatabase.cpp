@@ -828,6 +828,35 @@ bool LibraryDatabase::removeTrack(const QString &filePath)
     QMutexLocker locker(&m_mutex);
 
     QSqlQuery query(m_db);
+
+    // A mapped row (file_path + jellyfin_id) whose file is gone demotes to
+    // streaming — the remote copy keeps the track alive, history intact.
+    // Pure-local rows are deleted as before.
+    query.prepare("SELECT jellyfin_id FROM tracks WHERE file_path = ?");
+    query.addBindValue(filePath);
+    if (!query.exec()) {
+        qWarning() << "Failed to check track for removal:" << query.lastError().text();
+        return false;
+    }
+    const bool hasJellyfinIdentity = query.next()
+        && !query.value(0).toString().isEmpty();
+
+    if (hasJellyfinIdentity) {
+        query.prepare("UPDATE tracks SET file_path = NULL, file_hash = NULL,"
+                      " file_size = 0, file_mtime = 0 WHERE file_path = ?");
+        query.addBindValue(filePath);
+        if (!query.exec()) {
+            qWarning() << "Failed to demote mapped track:" << query.lastError().text();
+            emit databaseError(query.lastError().text());
+            return false;
+        }
+        if (query.numRowsAffected() > 0) {
+            emit libraryChanged();
+            return true;
+        }
+        return false;
+    }
+
     query.prepare("DELETE FROM tracks WHERE file_path = ?");
     query.addBindValue(filePath);
 
@@ -917,6 +946,120 @@ std::optional<qint64> LibraryDatabase::findLocalTrackForJellyfinItem(
     QMutexLocker locker(&m_mutex);
     return findLocalTrackForJellyfinItemUnlocked(title, album, albumArtist, artist, trackNumber,
                                                  musicBrainzTrackId);
+}
+
+QString LibraryDatabase::normalizeMatchKey(const QString &value)
+{
+    return value.trimmed().toCaseFolded();
+}
+
+QString LibraryDatabase::artistMatchKey(const QString &albumArtist, const QString &artist)
+{
+    const QString key = albumArtist.trimmed();
+    return key.isEmpty() ? artist.trimmed() : key;
+}
+
+LibraryDatabase::LocalTrackMatchIndex LibraryDatabase::buildLocalTrackMatchIndex() const
+{
+    QMutexLocker locker(&m_mutex);
+    return buildLocalTrackMatchIndexUnlocked();
+}
+
+LibraryDatabase::LocalTrackMatchIndex LibraryDatabase::buildLocalTrackMatchIndexUnlocked() const
+{
+    LocalTrackMatchIndex index;
+    QSqlQuery query(m_db);
+    // Only rows a Jellyfin item can still link to: a real local file and no
+    // established Jellyfin identity.
+    if (!query.exec("SELECT id, title, album, album_artist, artist, track_number,"
+                    " musicbrainz_trackid FROM tracks"
+                    " WHERE file_path IS NOT NULL AND jellyfin_id IS NULL")) {
+        qWarning() << "Failed to build local track match index:"
+                   << query.lastError().text();
+        return index;
+    }
+
+    while (query.next()) {
+        const qint64 id = query.value("id").toLongLong();
+        const QString albumKey =
+            normalizeMatchKey(query.value("album").toString());
+        const QString artistKey = normalizeMatchKey(artistMatchKey(
+            query.value("album_artist").toString(), query.value("artist").toString()));
+        const QString titleKey = normalizeMatchKey(query.value("title").toString());
+        const int trackNumber = query.value("track_number").toInt();
+
+        const QString mbid = query.value("musicbrainz_trackid").toString();
+        if (!mbid.isEmpty()) {
+            const QString mbKey = normalizeMatchKey(mbid);
+            if (!index.byMusicBrainzId.contains(mbKey) || index.byMusicBrainzId.value(mbKey) > id) {
+                index.byMusicBrainzId.insert(mbKey, id);
+            }
+        }
+
+        if (albumKey.isEmpty() || artistKey.isEmpty()) {
+            continue;
+        }
+        const QString positionKey =
+            albumKey + QLatin1Char('\x1F') + artistKey + QLatin1Char('\x1F')
+            + QString::number(trackNumber);
+        if (!index.byPosition.contains(positionKey) || index.byPosition.value(positionKey) > id) {
+            index.byPosition.insert(positionKey, id);
+        }
+        const QString titleKey2 = albumKey + QLatin1Char('\x1F') + artistKey + QLatin1Char('\x1F')
+                                  + titleKey;
+        if (!index.byTitle.contains(titleKey2) || index.byTitle.value(titleKey2) > id) {
+            index.byTitle.insert(titleKey2, id);
+        }
+    }
+
+    return index;
+}
+
+std::optional<qint64> LibraryDatabase::findLocalTrackForJellyfinItemInIndex(
+    const LocalTrackMatchIndex &index, const QString &title, const QString &album,
+    const QString &albumArtist, const QString &artist, int trackNumber,
+    const QString &musicBrainzTrackId) const
+{
+    // MusicBrainz identity wins over everything else.
+    if (!musicBrainzTrackId.isEmpty()) {
+        const auto mbHit = index.byMusicBrainzId.constFind(normalizeMatchKey(musicBrainzTrackId));
+        if (mbHit != index.byMusicBrainzId.constEnd()) {
+            return *mbHit;
+        }
+    }
+
+    const QString albumKey = normalizeMatchKey(album);
+    const QString artistKey =
+        normalizeMatchKey(artistMatchKey(albumArtist, artist));
+    if (albumKey.isEmpty() || artistKey.isEmpty()) {
+        return std::nullopt;
+    }
+
+    if (trackNumber > 0) {
+        const auto positionHit = index.byPosition.constFind(
+            albumKey + QLatin1Char('\x1F') + artistKey + QLatin1Char('\x1F')
+            + QString::number(trackNumber));
+        if (positionHit != index.byPosition.constEnd()) {
+            // The SQL fallback also required a title match — keep that
+            // guarantee before accepting the position hit.
+            const auto titleHit = index.byTitle.constFind(
+                albumKey + QLatin1Char('\x1F') + artistKey + QLatin1Char('\x1F')
+                + normalizeMatchKey(title));
+            if (titleHit != index.byTitle.constEnd() && *titleHit == *positionHit) {
+                return *positionHit;
+            }
+        }
+        return std::nullopt;
+    }
+
+    const auto titleHit = index.byTitle.constFind(
+        albumKey + QLatin1Char('\x1F') + artistKey + QLatin1Char('\x1F')
+        + normalizeMatchKey(title));
+    if (titleHit != index.byTitle.constEnd()) {
+        return *titleHit;
+    }
+
+    return std::nullopt;
 }
 
 std::optional<qint64> LibraryDatabase::findLocalTrackForJellyfinItemUnlocked(
@@ -1206,6 +1349,9 @@ int LibraryDatabase::reconcileJellyfinTracks()
         return 0;
     }
 
+    // One index build instead of a full-table scan per streaming row.
+    const LocalTrackMatchIndex index = buildLocalTrackMatchIndexUnlocked();
+
     int merged = 0;
     if (!transaction()) {
         return 0;
@@ -1213,8 +1359,9 @@ int LibraryDatabase::reconcileJellyfinTracks()
 
     QSqlQuery mutate(m_db);
     for (const Track &s : streaming) {
-        const auto localId = findLocalTrackForJellyfinItemUnlocked(
-            s.title, s.album, s.albumArtist, s.artist, s.trackNumber, s.musicBrainzTrackId);
+        const auto localId = findLocalTrackForJellyfinItemInIndex(
+            index, s.title, s.album, s.albumArtist, s.artist, s.trackNumber,
+            s.musicBrainzTrackId);
         if (!localId.has_value()) {
             continue;
         }

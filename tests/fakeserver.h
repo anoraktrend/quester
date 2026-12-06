@@ -10,6 +10,7 @@
 #include <QPair>
 #include <QTcpServer>
 #include <QTcpSocket>
+#include <QTimer>
 
 class FakeServer : public QObject {
 public:
@@ -32,6 +33,10 @@ public:
     }
 
     QList<QPair<QString, QByteArray>> requests() const { return m_requests; }
+
+    // Hold the NEXT request's response for ms — simulates a slow/hung server
+    // round-trip. One-shot.
+    void setNextDelay(int ms) { m_nextDelay = ms; }
 
 private:
     struct Response {
@@ -85,6 +90,27 @@ private:
         // Full path + query string — tests route on IncludeItemTypes etc.
         const QString path = QUrl(QString::fromUtf8(parts.value(1))).toString();
 
+        if (m_nextDelay > 0) {
+            const int delay = m_nextDelay;
+            m_nextDelay = 0;
+            const QByteArray requestCopy = buffer;
+            QTimer::singleShot(delay, this, [this, socket, requestCopy] {
+                respond(socket, requestCopy);
+            });
+            return;
+        }
+        respond(socket, buffer);
+    }
+
+    void respond(QTcpSocket *socket, const QByteArray &buffer)
+    {
+        const int headerEnd = buffer.indexOf("\r\n\r\n");
+        const QByteArray headers = buffer.left(headerEnd);
+
+        const QByteArray requestLine = headers.split('\n').value(0);
+        const QList<QByteArray> parts = requestLine.split(' ');
+        const QString path = QUrl(QString::fromUtf8(parts.value(1))).toString();
+
         QByteArray auth;
         const QList<QByteArray> lines = headers.split('\n');
         for (const QByteArray &line : lines) {
@@ -115,4 +141,5 @@ private:
     QList<Response> m_queued;
     QList<QPair<QString, QByteArray>> m_requests;
     QHash<QTcpSocket *, QByteArray> m_buffers;
+    int m_nextDelay = 0;
 };

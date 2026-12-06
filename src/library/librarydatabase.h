@@ -204,6 +204,24 @@ public:
     std::optional<qint64> findLocalTrackForJellyfinItem(
             const QString &title, const QString &album, const QString &albumArtist,
             const QString &artist, int trackNumber, const QString &musicBrainzTrackId) const;
+
+    // O(1) batch matching: load every linkable local row once, then resolve
+    // Jellyfin items against the in-memory index. Semantics identical to
+    // findLocalTrackForJellyfinItem (MusicBrainz id first, then normalized
+    // album/artist/track-number/title, lowest id on ties). Rebuild after the
+    // local library changes (syncs link rows; scans add them).
+    struct LocalTrackMatchIndex {
+        QHash<QString, qint64> byMusicBrainzId;
+        QHash<QString, qint64> byPosition; // album|artistKey|trackNumber (n > 0)
+        QHash<QString, qint64> byTitle;    // album|artistKey|title
+    };
+    LocalTrackMatchIndex buildLocalTrackMatchIndex() const;
+    std::optional<qint64> findLocalTrackForJellyfinItemInIndex(
+            const LocalTrackMatchIndex &index, const QString &title, const QString &album,
+            const QString &albumArtist, const QString &artist, int trackNumber,
+            const QString &musicBrainzTrackId) const;
+    LocalTrackMatchIndex buildLocalTrackMatchIndexUnlocked() const;
+
     bool linkJellyfinTrack(qint64 trackId, const QString &jellyfinId,
                            const QString &jellyfinServer);
     std::optional<qint64> insertStreamingTrack(const Track &track);
@@ -269,6 +287,8 @@ private:
     std::optional<qint64> findLocalTrackForJellyfinItemUnlocked(
             const QString &title, const QString &album, const QString &albumArtist,
             const QString &artist, int trackNumber, const QString &musicBrainzTrackId) const;
+    static QString normalizeMatchKey(const QString &value);
+    static QString artistMatchKey(const QString &albumArtist, const QString &artist);
     bool m_jellyfinVisible = true;
     int m_schemaVersion = 0;
     QString m_dbPath;

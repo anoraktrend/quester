@@ -1,5 +1,6 @@
 #include "jellyfinclient.h"
 
+#include <QCoreApplication>
 #include <QDir>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -182,32 +183,44 @@ bool JellyfinClient::handleReply(QNetworkReply *reply, QJsonDocument *document,
 
 void JellyfinClient::getJson(const QString &path, const JsonCallback &callback)
 {
+    getJsonImpl(path, callback, true);
+}
+
+void JellyfinClient::getJsonImpl(const QString &path, const JsonCallback &callback,
+                                 bool allowReauth)
+{
     auto *reply = m_network.get(createRequest(path));
-    connect(reply, &QNetworkReply::finished, this, [this, reply, path, callback] {
-        const int status =
-            reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+    connect(reply, &QNetworkReply::finished, this,
+            [this, reply, path, callback, allowReauth] {
+                const int status =
+                    reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
 
-        // Token expired: silently re-authenticate once and re-issue the request.
-    if (status == 401 && !m_reauthenticating && !m_password.isEmpty()) {
-            m_reauthenticating = true;
-            authenticateAndThen([this, path, callback](bool authOk, const QString &authError) {
-                m_reauthenticating = false;
-                if (authOk) {
-                    getJson(path, callback);
-                } else {
-                    callback(QJsonDocument(), false, authError);
+                // Token expired: silently re-authenticate once per request and
+                // re-issue it. The bound keeps a broken authenticator (e.g. a
+                // captive portal answering 200 without a token) from looping
+                // forever.
+                if (status == 401 && allowReauth && !m_reauthenticating
+                    && !m_password.isEmpty()) {
+                    m_reauthenticating = true;
+                    authenticateAndThen([this, path, callback](bool authOk,
+                                                              const QString &authError) {
+                        m_reauthenticating = false;
+                        if (authOk) {
+                            getJsonImpl(path, callback, false);
+                        } else {
+                            callback(QJsonDocument(), false, authError);
+                        }
+                    });
+                    reply->deleteLater();
+                    return;
                 }
-            });
-            reply->deleteLater();
-            return;
-        }
 
-        QJsonDocument document;
-        QString error;
-        const bool ok = handleReply(reply, &document, &error);
-        reply->deleteLater();
-        callback(document, ok, error);
-    });
+                QJsonDocument document;
+                QString error;
+                const bool ok = handleReply(reply, &document, &error);
+                reply->deleteLater();
+                callback(document, ok, error);
+            });
 }
 
 void JellyfinClient::authenticateAndThen(
@@ -239,9 +252,19 @@ void JellyfinClient::authenticateAndThen(
 
         bool ok = reply->error() == QNetworkReply::NoError;
         QString error;
+        QJsonDocument doc;
         if (ok) {
-            const QJsonDocument doc = QJsonDocument::fromJson(reply->readAll());
+            doc = QJsonDocument::fromJson(reply->readAll());
+            // A 200 without an access token (captive portal, auth-walled
+            // proxy) must fail loudly — proceeding with an empty token would
+            // put every later request into a 401 loop.
             m_token = doc.object().value(QLatin1String("AccessToken")).toString();
+            if (m_token.isEmpty()) {
+                ok = false;
+                error = QStringLiteral("authentication response missing access token");
+            }
+        }
+        if (ok) {
             m_userId = doc.object()
                            .value(QLatin1String("User"))
                            .toObject()
@@ -258,7 +281,7 @@ void JellyfinClient::authenticateAndThen(
         } else {
             error = reply->errorString();
         }
-        reply->deleteLater();
+            reply->deleteLater();
         continuation(ok, error);
     });
 }
@@ -270,6 +293,12 @@ void JellyfinClient::connectToServer(const QString &serverUrl, const QString &us
     m_username = username;
     m_password = password;
     ++m_generation; // cancel in-flight work from any previous session
+    // A cancelled sync leaves syncing true (its callbacks drop silently) —
+    // reset so the new session's sync can proceed.
+    if (m_syncing) {
+        setSyncing(false);
+    }
+    m_reauthenticating = false;
     authenticateAndThen([this](bool ok, const QString &error) {
         if (ok) {
             syncLibrary();
@@ -287,6 +316,7 @@ void JellyfinClient::disconnectFromServer()
     if (m_syncing) {
         setSyncing(false);
     }
+    m_reauthenticating = false;
     m_token.clear();
     m_userId.clear();
     m_connected = false;
@@ -310,6 +340,12 @@ void JellyfinClient::syncLibrary()
     m_coversInFlight = 0;
     m_nextStartIndex = 0;
     m_tracksRequested = false;
+    // One O(1)-lookup index for the whole sync instead of a full-table scan
+    // per item (a 52k-row library would freeze the GUI per unmatched item).
+    if (m_db) {
+        m_matchIndex = m_db->buildLocalTrackMatchIndex();
+        m_matchIndexValid = true;
+    }
     requestAlbumsPage();
 }
 
@@ -428,6 +464,13 @@ void JellyfinClient::requestTracksPage()
                 m_nextStartIndex += items.size();
                 emit syncProgress(m_nextStartIndex, qMax(total, m_nextStartIndex));
 
+                // Links stamp jellyfin_id onto local rows — the index built at
+                // sync start is stale after the first link.
+                if (!m_matchIndexValid && m_db) {
+                    m_matchIndex = m_db->buildLocalTrackMatchIndex();
+                    m_matchIndexValid = true;
+                }
+
                 // Upsert the page as one transaction.
                 if (m_db && m_db->transaction()) {
                     for (const JellyfinItem &item : items) {
@@ -466,12 +509,27 @@ void JellyfinClient::upsertSyncedTrack(const JellyfinItem &item)
         return;
     }
 
-    const auto localId = m_db->findLocalTrackForJellyfinItem(
-        item.name, item.albumName, item.albumArtistName, item.artistName, item.trackNumber,
-        item.providerIds.value(QStringLiteral("MusicBrainzTrack")).toString());
-    if (localId.has_value()) {
-        m_db->linkJellyfinTrack(*localId, item.id, m_serverUrl);
-        return;
+    if (m_matchIndexValid) {
+        const auto localId = m_db->findLocalTrackForJellyfinItemInIndex(
+            m_matchIndex, item.name, item.albumName, item.albumArtistName, item.artistName,
+            item.trackNumber,
+            item.providerIds.value(QStringLiteral("MusicBrainzTrack")).toString());
+        if (localId.has_value()) {
+            if (m_db->linkJellyfinTrack(*localId, item.id, m_serverUrl)) {
+                // The linked row left the match index (it now carries the
+                // identity) — rebuild lazily at the next page boundary.
+                m_matchIndexValid = false;
+            }
+            return;
+        }
+    } else {
+        const auto localId = m_db->findLocalTrackForJellyfinItem(
+            item.name, item.albumName, item.albumArtistName, item.artistName, item.trackNumber,
+            item.providerIds.value(QStringLiteral("MusicBrainzTrack")).toString());
+        if (localId.has_value()) {
+            m_db->linkJellyfinTrack(*localId, item.id, m_serverUrl);
+            return;
+        }
     }
 
     LibraryDatabase::Track track = itemToTrack(item);

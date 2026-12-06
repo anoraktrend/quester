@@ -481,6 +481,9 @@ auto main(int argc, char *argv[]) -> int
     MediaLibraryScanner libraryScanner(&libraryDatabase, &coverArtProvider);
     MusicBrainzLookup musicBrainzLookup;
     JellyfinClient jellyfinClient(&libraryDatabase);
+    // A restored-but-disconnected session (or a never-connected install) must
+    // apply its visibility state at startup, not only on connection changes.
+    libraryDatabase.setJellyfinVisible(jellyfinClient.connected());
     MediaPlayerManager mediaPlayerManager;
     QueueManager queueManager(&mediaPlayerManager, &libraryDatabase);
     PlaylistManager playlistManager(&libraryDatabase);
@@ -508,9 +511,13 @@ auto main(int argc, char *argv[]) -> int
     QPlaylistModel playlistModel(&libraryDatabase);
 
     // A scan can drop files whose tracks were streaming-only mapping targets —
-    // reconcile streaming rows against the fresh local library afterwards.
+    // reconcile streaming rows against the fresh local library afterwards, and
+    // refresh the models (sweep demotions/deletions don't emit per-row signals).
     QObject::connect(&libraryScanner, &MediaLibraryScanner::scanCompleted, &libraryDatabase,
-                     [&libraryDatabase]() { libraryDatabase.reconcileJellyfinTracks(); },
+                     [&libraryDatabase]() {
+                         libraryDatabase.reconcileJellyfinTracks();
+                         libraryDatabase.notifyLibraryChanged();
+                     },
                      Qt::QueuedConnection);
 
     // Streaming rows hide while no Jellyfin session is active.

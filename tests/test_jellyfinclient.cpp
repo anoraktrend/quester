@@ -148,6 +148,14 @@ private slots:
         qputenv("XDG_CONFIG_HOME", m_dir.path().toUtf8());
     }
 
+    void init()
+    {
+        // Per-test QSettings isolation: without this, a client constructed by
+        // test N restores the session test N-1 saved (token, dead fake URL).
+        QCoreApplication::setOrganizationName(QStringLiteral("QuesterTests"));
+        QCoreApplication::setApplicationName(QString::fromLatin1(QTest::currentTestFunction()));
+    }
+
     void cleanup()
     {
         cleanupClient();
@@ -485,6 +493,70 @@ private slots:
             }
         }
         QCOMPARE(authRequests, 2);
+    }
+
+    void reconnectDuringStalledSyncRecovers()
+    {
+        startSyncTest();
+
+        enqueueAuth();
+        // The first sync's album request hangs for 3 seconds (slow server).
+        m_server->setNextDelay(3000);
+        m_server->enqueue(200, QByteArrayLiteral(
+                                   "{\"Items\":[{\"Id\":\"alA\",\"Name\":\"Album A\","
+                                   "\"Type\":\"MusicAlbum\"}],\"TotalRecordCount\":1}"));
+
+        m_client->connectToServer(m_server->baseUrl(), QStringLiteral("test"),
+                                  QStringLiteral("test"));
+        spinUntil([this] { return m_client->syncing(); }, 5000);
+        QVERIFY(m_client->syncing());
+
+        // Reconnecting mid-flight must reset the wedged sync state and let
+        // the new session's sync run to completion (the stale reply is
+        // dropped by its generation guard).
+        enqueueAuth();
+        m_server->enqueue(200, QByteArrayLiteral(
+                                   "{\"Items\":[{\"Id\":\"alB\",\"Name\":\"Album B\","
+                                   "\"Type\":\"MusicAlbum\"}],\"TotalRecordCount\":1}"));
+        m_server->enqueue(200, QByteArrayLiteral(
+                                   "{\"Items\":[{\"Id\":\"tr1\",\"Name\":\"Song One\","
+                                   "\"Type\":\"Audio\",\"AlbumId\":\"alB\",\"Album\":\"Album B\","
+                                   "\"ArtistItems\":[{\"Name\":\"Artist X\"}],"
+                                   "\"AlbumArtists\":[{\"Name\":\"Artist X\"}],"
+                                   "\"IndexNumber\":1}],\"TotalRecordCount\":1}"));
+
+        QSignalSpy finishedSpy(m_client, &JellyfinClient::syncFinished);
+        m_client->connectToServer(m_server->baseUrl(), QStringLiteral("test"),
+                                  QStringLiteral("test"));
+        spinUntil([&finishedSpy] { return finishedSpy.count() > 0; }, 10000);
+        QCOMPARE(finishedSpy.count(), 1); // sync #1 was cancelled, not finished
+        QVERIFY(finishedSpy.first().at(0).toBool());
+        QVERIFY(!m_client->syncing());
+        QCOMPARE(trackCount(), 1);
+    }
+
+    void authWithoutTokenFailsLoudly()
+    {
+        startSyncTest();
+        // A captive-portal-shaped 200: valid JSON, no AccessToken. The client
+        // must fail the connect loudly instead of looping 401→re-auth forever.
+        m_server->enqueue(200, QByteArrayLiteral("{\"User\":{\"Id\":\"u1\",\"Name\":\"test\"}}"));
+
+        QSignalSpy finishedSpy(m_client, &JellyfinClient::syncFinished);
+        m_client->connectToServer(m_server->baseUrl(), QStringLiteral("test"),
+                                  QStringLiteral("test"));
+        spinUntil([&finishedSpy] { return finishedSpy.count() > 0; }, 5000);
+        QCOMPARE(finishedSpy.count(), 1);
+        QVERIFY(!finishedSpy.first().at(0).toBool());
+
+        int authRequests = 0;
+        for (const auto &request : m_server->requests()) {
+            if (request.first.endsWith(QStringLiteral("/Users/AuthenticateByName"))) {
+                ++authRequests;
+            }
+        }
+        QCOMPARE(authRequests, 1);
+        QVERIFY(!m_client->connected());
     }
 };
 
