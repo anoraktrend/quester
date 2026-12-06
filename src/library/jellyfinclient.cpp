@@ -1,11 +1,12 @@
 #include "jellyfinclient.h"
 
-#include <QDateTime>
+#include <QDir>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QRegularExpression>
+#include <QSaveFile>
 #include <QSettings>
-#include <QSslConfiguration>
+#include <QStandardPaths>
 #include <QSysInfo>
 #include <QUuid>
 #include <QUrlQuery>
@@ -27,10 +28,14 @@ QString sanitizeHeaderValue(const QString &value)
 QString joinUrlPath(const QUrl &base, const QString &path)
 {
     QString joined = base.path();
+    QString relative = path;
+    while (relative.startsWith(QLatin1Char('/'))) {
+        relative.remove(0, 1);
+    }
     if (!joined.endsWith(QLatin1Char('/'))) {
         joined += QLatin1Char('/');
     }
-    return joined + path;
+    return joined + relative;
 }
 } // namespace
 
@@ -131,8 +136,18 @@ QString JellyfinClient::normalizeKey(const QString &value)
 
 QNetworkRequest JellyfinClient::createRequest(const QString &path) const
 {
+    // Paths may carry their own query string (e.g. "…/Items?IncludeItemTypes=…").
+    QString pathOnly = path;
+    QUrlQuery query;
+    const int queryStart = pathOnly.indexOf(QLatin1Char('?'));
+    if (queryStart >= 0) {
+        query = QUrlQuery(pathOnly.mid(queryStart + 1));
+        pathOnly = pathOnly.left(queryStart);
+    }
+
     QUrl url(m_serverUrl);
-    url.setPath(joinUrlPath(url, path));
+    url.setPath(joinUrlPath(url, pathOnly));
+    url.setQuery(query);
     QNetworkRequest request(url);
     request.setRawHeader("Authorization",
                          mediaBrowserHeader(m_deviceId, m_deviceName, QLatin1String(kClientVersion),
@@ -144,13 +159,25 @@ QNetworkRequest JellyfinClient::createRequest(const QString &path) const
 bool JellyfinClient::handleReply(QNetworkReply *reply, QJsonDocument *document,
                                  QString *error) const
 {
-    const bool ok = reply->error() == QNetworkReply::NoError;
-    if (ok) {
-        *document = QJsonDocument::fromJson(reply->readAll());
+    if (reply->error() != QNetworkReply::NoError) {
+        *error = reply->errorString();
+        return false;
+    }
+
+    // A 200 with an unparseable body must fail loudly — silently treating it
+    // as an empty document would make a desynced exchange look like an empty
+    // catalog page and sync nothing.
+    const QByteArray body = reply->readAll();
+    if (body.isEmpty()) {
+        *document = QJsonDocument(); // 204-style empty success
         return true;
     }
-    *error = reply->errorString();
-    return false;
+    *document = QJsonDocument::fromJson(body);
+    if (!document->isObject() && !document->isArray()) {
+        *error = QStringLiteral("invalid JSON response");
+        return false;
+    }
+    return true;
 }
 
 void JellyfinClient::getJson(const QString &path, const JsonCallback &callback)
@@ -161,7 +188,7 @@ void JellyfinClient::getJson(const QString &path, const JsonCallback &callback)
             reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
 
         // Token expired: silently re-authenticate once and re-issue the request.
-        if (status == 401 && !m_reauthenticating && !m_password.isEmpty()) {
+    if (status == 401 && !m_reauthenticating && !m_password.isEmpty()) {
             m_reauthenticating = true;
             authenticateAndThen([this, path, callback](bool authOk, const QString &authError) {
                 m_reauthenticating = false;
@@ -186,7 +213,10 @@ void JellyfinClient::getJson(const QString &path, const JsonCallback &callback)
 void JellyfinClient::authenticateAndThen(
     std::function<void(bool, const QString &)> continuation)
 {
-    const quint64 generation = ++m_generation;
+    // Deliberately does NOT bump m_generation: a silent re-authentication
+    // refreshes the same session — bumping it would strand every continuation
+    // captured before the 401.
+    const quint64 generation = m_generation;
 
     QUrl url(m_serverUrl);
     url.setPath(joinUrlPath(url, QStringLiteral("Users/AuthenticateByName")));
@@ -251,6 +281,12 @@ void JellyfinClient::connectToServer(const QString &serverUrl, const QString &us
 
 void JellyfinClient::disconnectFromServer()
 {
+    // Cancels any in-flight sync: page callbacks check the generation and
+    // drop their work.
+    ++m_generation;
+    if (m_syncing) {
+        setSyncing(false);
+    }
     m_token.clear();
     m_userId.clear();
     m_connected = false;
@@ -267,17 +303,214 @@ void JellyfinClient::syncLibrary()
     setSyncing(true);
     emit syncStarted();
 
-    // Skeleton pass: verify the session works against the server. The sync
-    // engine (albums → covers → tracks) slots in between here and finishSync.
+    m_pendingAlbums.clear();
+    m_seenItemIds.clear();
+    m_albumCovers.clear();
+    m_coverCursor = 0;
+    m_coversInFlight = 0;
+    m_nextStartIndex = 0;
+    m_tracksRequested = false;
+    requestAlbumsPage();
+}
+
+void JellyfinClient::requestAlbumsPage()
+{
     const quint64 generation = m_generation;
-    getJson(QStringLiteral("UserViews"),
+    getJson(QStringLiteral("/Users/%1/Items"
+                           "?IncludeItemTypes=MusicAlbum&Recursive=true"
+                           "&Fields=ProductionYear,Genres,ProviderIds,AlbumArtists"
+                           "&Limit=500&StartIndex=%2")
+                .arg(m_userId)
+                .arg(m_nextStartIndex),
             [this, generation](const QJsonDocument &doc, bool ok, const QString &error) {
                 if (generation != m_generation || !m_syncing) {
                     return;
                 }
-                Q_UNUSED(doc);
-                finishSync(ok, error);
+                if (!ok) {
+                    finishSync(false, error);
+                    return;
+                }
+
+                const auto items = parseItems(doc.object().value(QLatin1String("Items")).toArray());
+                for (const JellyfinItem &item : items) {
+                    m_pendingAlbums.append(item);
+                    m_seenItemIds.append(item.id);
+                }
+                const int total = doc.object().value(QLatin1String("TotalRecordCount")).toInt();
+                m_nextStartIndex += items.size();
+                emit syncProgress(m_nextStartIndex, qMax(total, m_nextStartIndex));
+
+                if (!items.isEmpty() && m_nextStartIndex < total) {
+                    requestAlbumsPage();
+                } else {
+                    m_coverCursor = 0;
+                    fetchNextCovers();
+                }
             });
+}
+
+QString JellyfinClient::coverCachePath(const QString &albumId) const
+{
+    const QString cacheDir =
+        QStandardPaths::writableLocation(QStandardPaths::GenericCacheLocation)
+        + QStringLiteral("/jellyfin-covers");
+    QDir dir(cacheDir);
+    if (!dir.exists()) {
+        QDir::root().mkpath(cacheDir);
+    }
+    return cacheDir + QLatin1Char('/') + albumId;
+}
+
+void JellyfinClient::fetchNextCovers()
+{
+    // Covers are fetched concurrently (bounded) — a full-library sync would
+    // take minutes if they were strictly sequential.
+    static constexpr int kMaxConcurrentCovers = 6;
+
+    while (m_coversInFlight < kMaxConcurrentCovers && m_coverCursor < m_pendingAlbums.size()) {
+        const JellyfinItem album = m_pendingAlbums.at(m_coverCursor);
+        ++m_coverCursor;
+        if (album.imageTag.isEmpty() || m_albumCovers.contains(album.id)) {
+            continue;
+        }
+
+        // Failures are non-fatal: a missing cover just leaves the row bare.
+        const quint64 generation = m_generation;
+        ++m_coversInFlight;
+        auto *reply = m_network.get(createRequest(
+            QStringLiteral("Items/%1/Images/Primary?maxWidth=500&quality=90").arg(album.id)));
+        connect(reply, &QNetworkReply::finished, this, [this, reply, album, generation] {
+            --m_coversInFlight;
+            if (generation == m_generation && m_syncing
+                && reply->error() == QNetworkReply::NoError) {
+                const QByteArray bytes = reply->readAll();
+                const QString cachePath = coverCachePath(album.id);
+                QSaveFile file(cachePath);
+                if (file.open(QIODevice::WriteOnly) && file.write(bytes) && file.commit()) {
+                    m_albumCovers.insert(album.id, cachePath);
+                } else {
+                    qWarning() << "Failed to cache Jellyfin cover for album" << album.id;
+                }
+            }
+            reply->deleteLater();
+            fetchNextCovers();
+        });
+    }
+
+    if (m_coversInFlight == 0 && !m_tracksRequested) {
+        m_tracksRequested = true;
+        m_nextStartIndex = 0;
+        requestTracksPage();
+    }
+}
+
+void JellyfinClient::requestTracksPage()
+{
+    const quint64 generation = m_generation;
+    getJson(QStringLiteral("/Users/%1/Items"
+                           "?IncludeItemTypes=Audio&Recursive=true"
+                           "&Fields=RunTimeTicks,IndexNumber,ParentIndexNumber,ProductionYear,"
+                           "Genres,ProviderIds,Album,AlbumArtists,ArtistItems"
+                           "&Limit=500&StartIndex=%2")
+                .arg(m_userId)
+                .arg(m_nextStartIndex),
+            [this, generation](const QJsonDocument &doc, bool ok, const QString &error) {
+                if (generation != m_generation || !m_syncing) {
+                    return;
+                }
+                if (!ok) {
+                    finishSync(false, error);
+                    return;
+                }
+
+                const auto items = parseItems(doc.object().value(QLatin1String("Items")).toArray());
+                const int total = doc.object().value(QLatin1String("TotalRecordCount")).toInt();
+                m_nextStartIndex += items.size();
+                emit syncProgress(m_nextStartIndex, qMax(total, m_nextStartIndex));
+
+                // Upsert the page as one transaction.
+                if (m_db && m_db->transaction()) {
+                    for (const JellyfinItem &item : items) {
+                        m_seenItemIds.append(item.id);
+                        upsertSyncedTrack(item);
+                    }
+                    m_db->commit();
+                } else {
+                    for (const JellyfinItem &item : items) {
+                        m_seenItemIds.append(item.id);
+                        upsertSyncedTrack(item);
+                    }
+                }
+
+                if (!items.isEmpty() && m_nextStartIndex < total) {
+                    requestTracksPage();
+                } else {
+                    m_db->removeStaleStreamingTracks(m_seenItemIds);
+                    m_db->reconcileJellyfinTracks();
+                    m_db->notifyLibraryChanged();
+                    finishSync(true);
+                }
+            });
+}
+
+void JellyfinClient::upsertSyncedTrack(const JellyfinItem &item)
+{
+    if (!m_db) {
+        return;
+    }
+
+    // Mapped rows keep their local (TagLib) metadata untouched — the file is
+    // the primary source. Only streaming rows get refreshed.
+    const auto existing = m_db->getTrackByJellyfinId(item.id);
+    if (existing.has_value() && !existing->filePath.isEmpty()) {
+        return;
+    }
+
+    const auto localId = m_db->findLocalTrackForJellyfinItem(
+        item.name, item.albumName, item.albumArtistName, item.artistName, item.trackNumber,
+        item.providerIds.value(QStringLiteral("MusicBrainzTrack")).toString());
+    if (localId.has_value()) {
+        m_db->linkJellyfinTrack(*localId, item.id, m_serverUrl);
+        return;
+    }
+
+    LibraryDatabase::Track track = itemToTrack(item);
+    if (existing.has_value()) {
+        if (!m_db->updateStreamingTrack(track)) {
+            qWarning() << "Jellyfin sync: failed to refresh streaming track" << item.id;
+        }
+    } else if (!m_db->insertStreamingTrack(track)) {
+        qWarning() << "Jellyfin sync: failed to insert streaming track" << item.id
+                   << item.name;
+    }
+}
+
+LibraryDatabase::Track JellyfinClient::itemToTrack(const JellyfinItem &item) const
+{
+    LibraryDatabase::Track track;
+    track.jellyfinId = item.id;
+    track.jellyfinServer = m_serverUrl;
+    track.title = item.name;
+    track.artist = !item.artistName.isEmpty() ? item.artistName : item.albumArtistName;
+    track.album = item.albumName;
+    track.albumArtist = !item.albumArtistName.isEmpty() ? item.albumArtistName : item.artistName;
+    track.duration = item.runTimeTicks / 10000;
+    track.trackNumber = item.trackNumber;
+    track.discNumber = item.discNumber;
+    track.year = item.productionYear;
+    track.genre = item.genre;
+    track.musicBrainzTrackId =
+        item.providerIds.value(QStringLiteral("MusicBrainzTrack")).toString();
+    track.musicBrainzAlbumId =
+        item.providerIds.value(QStringLiteral("MusicBrainzAlbum")).toString();
+    track.musicBrainzArtistId =
+        item.providerIds.value(QStringLiteral("MusicBrainzArtist")).toString();
+    track.musicBrainzAlbumArtistId =
+        item.providerIds.value(QStringLiteral("MusicBrainzAlbumArtist")).toString();
+    track.musicBrainzReleaseGroupId =
+        item.providerIds.value(QStringLiteral("MusicBrainzReleaseGroup")).toString();
+    track.coverArtPath = m_albumCovers.value(item.albumId);
+    return track;
 }
 
 void JellyfinClient::finishSync(bool success, const QString &error)

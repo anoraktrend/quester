@@ -2,6 +2,7 @@
 
 #include <functional>
 
+#include <QHash>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QObject>
@@ -9,6 +10,7 @@
 #include <QNetworkReply>
 #include <QUrl>
 #include <QVariantMap>
+#include <QVector>
 
 #include "librarydatabase.h"
 
@@ -78,7 +80,15 @@ private:
     void loadSettings();
     void saveSettings() const;
     void setSyncing(bool syncing);
-    void finishSync(bool success, const QString &error);
+    void finishSync(bool success, const QString &error = QString());
+
+    // Sync engine: albums → covers → tracks, paginated.
+    void requestAlbumsPage();
+    void fetchNextCovers();
+    void requestTracksPage();
+    void upsertSyncedTrack(const JellyfinItem &item);
+    LibraryDatabase::Track itemToTrack(const JellyfinItem &item) const;
+    QString coverCachePath(const QString &albumId) const;
 
     QNetworkAccessManager m_network;
     LibraryDatabase *m_db = nullptr;
@@ -93,4 +103,11 @@ private:
     bool m_syncing = false;
     bool m_reauthenticating = false;
     quint64 m_generation = 0;
+    QVector<JellyfinItem> m_pendingAlbums;
+    QStringList m_seenItemIds;
+    int m_coverCursor = 0;
+    int m_coversInFlight = 0;
+    int m_nextStartIndex = 0;
+    bool m_tracksRequested = false;
+    QHash<QString, QString> m_albumCovers; // albumId → cached cover file path
 };

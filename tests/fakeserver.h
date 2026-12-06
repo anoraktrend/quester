@@ -82,10 +82,8 @@ private:
 
         const QByteArray requestLine = headers.split('\n').value(0);
         const QList<QByteArray> parts = requestLine.split(' ');
-        QString path = QUrl(QString::fromUtf8(parts.value(1))).path();
-        if (path.endsWith(QStringLiteral("/AuthenticateByName"))) {
-            path = QStringLiteral("/Users/AuthenticateByName");
-        }
+        // Full path + query string — tests route on IncludeItemTypes etc.
+        const QString path = QUrl(QString::fromUtf8(parts.value(1))).toString();
 
         QByteArray auth;
         const QList<QByteArray> lines = headers.split('\n');

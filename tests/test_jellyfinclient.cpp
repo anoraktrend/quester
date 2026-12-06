@@ -1,10 +1,12 @@
 #include <QtTest>
 #include <QElapsedTimer>
+#include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QSettings>
 #include <QSignalSpy>
+#include <QSqlQuery>
 #include <QTemporaryDir>
 
 #include "fakeserver.h"
@@ -22,6 +24,7 @@ class TestJellyfinClient : public QObject {
     QTemporaryDir m_dir;
     FakeServer *m_server = nullptr;
     JellyfinClient *m_client = nullptr;
+    LibraryDatabase *m_db = nullptr;
 
     static void spinUntil(std::function<bool()> condition, int timeoutMs = 5000)
     {
@@ -56,14 +59,84 @@ class TestJellyfinClient : public QObject {
 
     void cleanupClient()
     {
-        if (m_client) {
-            m_client->deleteLater();
-            m_client = nullptr;
+        // Immediate deletion (no deleteLater): deferred teardown interleaves
+        // the previous test's in-flight work into the next test's database.
+        delete m_client;
+        m_client = nullptr;
+        delete m_db;
+        m_db = nullptr;
+        delete m_server;
+        m_server = nullptr;
+    }
+
+    // Enqueues the fixed fixture catalog: one album (with cover) + two Audio
+    // items, the first carrying a MusicBrainz track id.
+    void enqueueCatalog(const QList<QByteArray> &trackIds)
+    {
+        m_server->enqueue(200, QByteArrayLiteral(
+                                   "{\"Items\":[{\"Id\":\"alA\",\"Name\":\"Album A\","
+                                   "\"Type\":\"MusicAlbum\",\"ProductionYear\":1984,"
+                                   "\"ImageTags\":{\"Primary\":\"t1\"}}],\"TotalRecordCount\":1}"));
+        m_server->enqueue(200, QByteArrayLiteral("\x89PNG-fake-cover"));
+        QJsonArray tracks;
+        for (const QByteArray &id : trackIds) {
+            QJsonObject track{{QStringLiteral("Id"), QString::fromUtf8(id)},
+                              {QStringLiteral("Name"),
+                               id == QByteArrayLiteral("tr1") ? QStringLiteral("Song One")
+                                                              : QStringLiteral("Song Two")},
+                              {QStringLiteral("Type"), QStringLiteral("Audio")},
+                              {QStringLiteral("AlbumId"), QStringLiteral("alA")},
+                              {QStringLiteral("Album"), QStringLiteral("Album A")},
+                              {QStringLiteral("IndexNumber"),
+                               id == QByteArrayLiteral("tr1") ? 1 : 2},
+                              {QStringLiteral("RunTimeTicks"), static_cast<qint64>(600000000)},
+                              {QStringLiteral("ProductionYear"), 1984}};
+            QJsonArray artistItems;
+            artistItems.append(QJsonObject{{QStringLiteral("Name"), QStringLiteral("Artist X")}});
+            track.insert(QStringLiteral("ArtistItems"), artistItems);
+            QJsonArray albumArtists;
+            albumArtists.append(QJsonObject{{QStringLiteral("Name"), QStringLiteral("Artist X")}});
+            track.insert(QStringLiteral("AlbumArtists"), albumArtists);
+            if (id == QByteArrayLiteral("tr1")) {
+                track.insert(QStringLiteral("ProviderIds"),
+                             QJsonObject{{QStringLiteral("MusicBrainzTrack"),
+                                          QStringLiteral("mbt1")}});
+            }
+            tracks.append(track);
         }
-        if (m_server) {
-            m_server->deleteLater();
-            m_server = nullptr;
+        QJsonObject page{{QStringLiteral("Items"), tracks},
+                         {QStringLiteral("TotalRecordCount"), static_cast<int>(tracks.size())}};
+        m_server->enqueue(200, QJsonDocument(page).toJson());
+    }
+
+    void enqueueAuth()
+    {
+        m_server->enqueue(
+            200, QByteArrayLiteral(
+                     "{\"AccessToken\":\"tok1\",\"User\":{\"Id\":\"u1\",\"Name\":\"test\"}}"));
+    }
+
+    void startSyncTest()
+    {
+        // Unique database file per test — tests must not share state.
+        static int syncTestCounter = 0;
+        ++syncTestCounter;
+        m_db = new LibraryDatabase(this);
+        QVERIFY(m_db->initialize(m_dir.path() + QStringLiteral("/sync-%1.db")
+                                     .arg(syncTestCounter)));
+        m_server = new FakeServer(this);
+        m_client = new JellyfinClient(m_db, this);
+    }
+
+    int trackCount() const { return m_db ? scalarCount(*m_db, QStringLiteral("tracks")) : -1; }
+
+    static int scalarCount(const LibraryDatabase &db, const QString &table)
+    {
+        QSqlQuery q(db.m_db);
+        if (!q.exec(QStringLiteral("SELECT COUNT(*) FROM %1").arg(table)) || !q.next()) {
+            return -1;
         }
+        return q.value(0).toInt();
     }
 
 private slots:
@@ -215,18 +288,203 @@ private slots:
             QSKIP("Jellyfin test server not reachable");
         }
 
+        // The real catalog is thousands of items — a full sync takes minutes.
+        // Verify the real flow gets going (auth + catalog pages arriving),
+        // then cancel via disconnect; full-chain correctness is covered by
+        // the fake-server tests.
         startClient();
-        QSignalSpy finishedSpy(m_client, &JellyfinClient::syncFinished);
-        QSignalSpy syncingSpy(m_client, &JellyfinClient::syncingChanged);
+        QSignalSpy progressSpy(m_client, &JellyfinClient::syncProgress);
 
         m_client->connectToServer(QString::fromLatin1(kRealServer),
                                   QString::fromLatin1(kRealUser),
                                   QString::fromLatin1(kRealPassword));
-        spinUntil([&finishedSpy] { return finishedSpy.count() > 0; }, 15000);
-        QVERIFY(finishedSpy.count() >= 1);
+        spinUntil([this, &progressSpy] { return m_client->connected() && progressSpy.count() > 0; },
+                  60000);
+        QVERIFY(m_client->connected());
+        QVERIFY(progressSpy.count() > 0); // real catalog pages were fetched
+
+        m_client->disconnectFromServer();
+        QVERIFY(!m_client->connected());
+    }
+
+    void syncPopulatesCatalogWithStreamingRows()
+    {
+        startSyncTest();
+
+        LibraryDatabase::Track local;
+        local.filePath = m_dir.path() + QStringLiteral("/songone.flac");
+        local.title = QStringLiteral("Song One");
+        local.artist = QStringLiteral("Artist X");
+        local.album = QStringLiteral("Album A");
+        local.albumArtist = QStringLiteral("Artist X");
+        local.musicBrainzTrackId = QStringLiteral("mbt1");
+        local.playCount = 7;
+        QVERIFY(m_db->upsertTrack(local).has_value());
+
+        enqueueAuth();
+        enqueueCatalog({QByteArrayLiteral("tr1"), QByteArrayLiteral("tr2")});
+
+        QSignalSpy finishedSpy(m_client, &JellyfinClient::syncFinished);
+        m_client->connectToServer(m_server->baseUrl(), QStringLiteral("test"),
+                                  QStringLiteral("test"));
+        spinUntil([&finishedSpy] { return finishedSpy.count() > 0; }, 10000);
         QVERIFY(finishedSpy.first().at(0).toBool());
-        QVERIFY(!m_client->syncing());
-        QVERIFY(syncingSpy.count() >= 2); // true then false
+
+        // tr1 linked to the pre-existing local row — file and history intact.
+        const auto mapped = m_db->getTrackByJellyfinId(QStringLiteral("tr1"));
+        QVERIFY(mapped.has_value());
+        QCOMPARE(mapped->filePath, local.filePath);
+        QCOMPARE(mapped->playCount, 7);
+
+        // tr2 became a streaming row with a cached cover from the album item.
+        const auto streamed = m_db->getTrackByJellyfinId(QStringLiteral("tr2"));
+        QVERIFY(streamed.has_value());
+        QVERIFY(streamed->filePath.isEmpty());
+        QVERIFY(!streamed->coverArtPath.isEmpty());
+        QVERIFY(QFile::exists(streamed->coverArtPath));
+        QCOMPARE(trackCount(), 2);
+
+        bool sawAlbumsQuery = false;
+        bool sawTracksQuery = false;
+        for (const auto &request : m_server->requests()) {
+            if (request.first.contains(QLatin1String("IncludeItemTypes=MusicAlbum"))) {
+                sawAlbumsQuery = true;
+            }
+            if (request.first.contains(QLatin1String("IncludeItemTypes=Audio"))) {
+                sawTracksQuery = true;
+            }
+        }
+        QVERIFY(sawAlbumsQuery);
+        QVERIFY(sawTracksQuery);
+    }
+
+    void resyncIsIdempotent()
+    {
+        startSyncTest();
+
+        LibraryDatabase::Track local;
+        local.filePath = m_dir.path() + QStringLiteral("/songone.flac");
+        local.title = QStringLiteral("Song One");
+        local.artist = QStringLiteral("Artist X");
+        local.album = QStringLiteral("Album A");
+        local.musicBrainzTrackId = QStringLiteral("mbt1");
+        local.playCount = 7;
+        QVERIFY(m_db->upsertTrack(local).has_value());
+
+        enqueueAuth();
+        enqueueCatalog({QByteArrayLiteral("tr1"), QByteArrayLiteral("tr2")});
+        enqueueCatalog({QByteArrayLiteral("tr1"), QByteArrayLiteral("tr2")}); // second sync
+
+        QSignalSpy finishedSpy(m_client, &JellyfinClient::syncFinished);
+        m_client->connectToServer(m_server->baseUrl(), QStringLiteral("test"),
+                                  QStringLiteral("test"));
+        spinUntil([&finishedSpy] { return finishedSpy.count() > 0; }, 10000);
+        QCOMPARE(trackCount(), 2);
+
+        m_client->syncLibrary();
+        spinUntil([&finishedSpy] { return finishedSpy.count() > 1; }, 10000);
+        QCOMPARE(trackCount(), 2);                                      // no duplicates
+        QCOMPARE(m_db->getTrackByJellyfinId(QStringLiteral("tr1"))->playCount, 7);
+        QCOMPARE(m_db->getTrackByJellyfinId(QStringLiteral("tr2"))->playCount, 0);
+    }
+
+    void syncRemovesStaleStreamingRows()
+    {
+        startSyncTest();
+
+        LibraryDatabase::Track local;
+        local.filePath = m_dir.path() + QStringLiteral("/songone.flac");
+        local.title = QStringLiteral("Song One");
+        local.artist = QStringLiteral("Artist X");
+        local.album = QStringLiteral("Album A");
+        local.musicBrainzTrackId = QStringLiteral("mbt1");
+        QVERIFY(m_db->upsertTrack(local).has_value());
+
+        enqueueAuth();
+        enqueueCatalog({QByteArrayLiteral("tr1"), QByteArrayLiteral("tr2"),
+                        QByteArrayLiteral("tr3")});
+        enqueueCatalog({QByteArrayLiteral("tr1"), QByteArrayLiteral("tr2")}); // tr3 removed
+
+        QSignalSpy finishedSpy(m_client, &JellyfinClient::syncFinished);
+        m_client->connectToServer(m_server->baseUrl(), QStringLiteral("test"),
+                                  QStringLiteral("test"));
+        spinUntil([&finishedSpy] { return finishedSpy.count() > 0; }, 10000);
+        QCOMPARE(trackCount(), 3); // local + streaming tr2 + streaming tr3 (tr1 mapped onto local)
+
+        m_client->syncLibrary();
+        spinUntil([&finishedSpy] { return finishedSpy.count() > 1; }, 10000);
+        QVERIFY(m_db->getTrackByJellyfinId(QStringLiteral("tr1")).has_value());
+        QVERIFY(m_db->getTrackByJellyfinId(QStringLiteral("tr2")).has_value());
+        QVERIFY(!m_db->getTrackByJellyfinId(QStringLiteral("tr3")).has_value());
+        QCOMPARE(trackCount(), 2); // local/mapped tr1 + streaming tr2
+    }
+
+    void syncInheritsAlbumGroupingFields()
+    {
+        startSyncTest();
+
+        LibraryDatabase::Track local;
+        local.filePath = m_dir.path() + QStringLiteral("/yuuutsu.flac");
+        local.title = QStringLiteral("Dilemma: Nijugo Sai No Yuutsu");
+        local.artist = QStringLiteral("亜蘭知子");
+        local.album = QStringLiteral("浮遊空間");
+        local.albumArtist = QStringLiteral("亜蘭知子");
+        local.year = 1984;
+        local.musicBrainzAlbumId = QStringLiteral("mba1");
+        QVERIFY(m_db->upsertTrack(local).has_value());
+
+        enqueueAuth();
+        // Album alB has no ImageTags → no cover request: exactly three
+        // responses are queued for three requests.
+        m_server->enqueue(200, QByteArrayLiteral(
+                                   "{\"Items\":[{\"Id\":\"alB\",\"Name\":\"浮遊空間\","
+                                   "\"Type\":\"MusicAlbum\"}],\"TotalRecordCount\":1}"));
+        m_server->enqueue(200, QByteArrayLiteral(
+                                   "{\"Items\":[{\"Id\":\"trX\",\"Name\":\"Hito Natsu\","
+                                   "\"Type\":\"Audio\",\"AlbumId\":\"alB\",\"Album\":\"浮遊空間\","
+                                   "\"ArtistItems\":[{\"Name\":\"亜蘭知子\"}],"
+                                   "\"AlbumArtists\":[{\"Name\":\"亜蘭知子\"}],"
+                                   "\"IndexNumber\":6}],\"TotalRecordCount\":1}"));
+
+        QSignalSpy finishedSpy(m_client, &JellyfinClient::syncFinished);
+        m_client->connectToServer(m_server->baseUrl(), QStringLiteral("test"),
+                                  QStringLiteral("test"));
+        spinUntil([&finishedSpy] { return finishedSpy.count() > 0; }, 10000);
+        QVERIFY(finishedSpy.first().at(0).toBool());
+
+        const auto streamed = m_db->getTrackByJellyfinId(QStringLiteral("trX"));
+        QVERIFY(streamed.has_value());
+        QCOMPARE(streamed->year, 1984);                                  // inherited
+        QCOMPARE(streamed->musicBrainzAlbumId, QStringLiteral("mba1"));  // inherited
+        QCOMPARE(scalarCount(*m_db, QStringLiteral("tracks")), 2);
+        QSqlQuery q(m_db->m_db);
+        QVERIFY(q.exec(QStringLiteral("SELECT COUNT(*) FROM albums WHERE album = '浮遊空間'")));
+        QVERIFY(q.next());
+        QCOMPARE(q.value(0).toInt(), 1);                                 // one album tile
+    }
+
+    void reauthenticatesOnceOn401()
+    {
+        startSyncTest();
+
+        enqueueAuth();
+        m_server->enqueue(401, QByteArrayLiteral("{\"error\":\"token expired\"}"));
+        enqueueAuth();
+        enqueueCatalog({QByteArrayLiteral("tr1")});
+
+        QSignalSpy finishedSpy(m_client, &JellyfinClient::syncFinished);
+        m_client->connectToServer(m_server->baseUrl(), QStringLiteral("test"),
+                                  QStringLiteral("test"));
+        spinUntil([&finishedSpy] { return finishedSpy.count() > 0; }, 10000);
+        QVERIFY(finishedSpy.first().at(0).toBool());
+
+        int authRequests = 0;
+        for (const auto &request : m_server->requests()) {
+            if (request.first.endsWith(QStringLiteral("/Users/AuthenticateByName"))) {
+                ++authRequests;
+            }
+        }
+        QCOMPARE(authRequests, 2);
     }
 };
 
