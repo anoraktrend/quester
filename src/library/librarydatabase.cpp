@@ -53,9 +53,9 @@ bool LibraryDatabase::initialize(const QString &dbPath)
     query.exec("PRAGMA foreign_keys=ON;");
 
     createTables();
+    runMigrations();
     createIndexes();
     createViews();
-    runMigrations();
 
     // Get schema version
     query.exec("PRAGMA user_version;");
@@ -89,7 +89,7 @@ void LibraryDatabase::createTables()
     query.exec(R"(
         CREATE TABLE IF NOT EXISTS tracks (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
-            file_path TEXT UNIQUE NOT NULL,
+            file_path TEXT UNIQUE,
             file_hash BLOB,
             file_size INTEGER DEFAULT 0,
             file_mtime INTEGER DEFAULT 0,
@@ -134,7 +134,10 @@ void LibraryDatabase::createTables()
             rating INTEGER DEFAULT 0,
 
             date_added INTEGER NOT NULL,
-            date_modified INTEGER NOT NULL
+            date_modified INTEGER NOT NULL,
+
+            jellyfin_id TEXT UNIQUE,
+            jellyfin_server TEXT
         );
     )");
 
@@ -279,7 +282,8 @@ void LibraryDatabase::createViews()
             COUNT(DISTINCT album) as album_count,
             COUNT(*) as track_count,
             MIN(year) as first_year,
-            MAX(year) as last_year
+            MAX(year) as last_year,
+            COUNT(*) = SUM(CASE WHEN file_path IS NULL THEN 1 ELSE 0 END) as jellyfin_only
         FROM tracks
         WHERE artist != ''
         GROUP BY artist, musicbrainz_artistid;
@@ -300,7 +304,8 @@ void LibraryDatabase::createViews()
             SUM(duration) as total_duration,
             MAX(cover_art_path) as cover_art_path,
             MIN(file_path) as file_path,
-            MIN(id) as track_id
+            MIN(id) as track_id,
+            COUNT(*) = SUM(CASE WHEN file_path IS NULL THEN 1 ELSE 0 END) as jellyfin_only
         FROM tracks
         WHERE album != ''
         GROUP BY album, artist, album_artist, musicbrainz_albumid, year;
@@ -309,7 +314,10 @@ void LibraryDatabase::createViews()
     // Genres view
     query.exec(R"(
         CREATE VIEW IF NOT EXISTS genres AS
-        SELECT genre, COUNT(*) as track_count
+        SELECT
+            genre,
+            COUNT(*) as track_count,
+            COUNT(*) = SUM(CASE WHEN file_path IS NULL THEN 1 ELSE 0 END) as jellyfin_only
         FROM tracks
         WHERE genre != ''
         GROUP BY genre;
@@ -329,6 +337,134 @@ void LibraryDatabase::runMigrations()
         qWarning() << "Failed to mark tracks for disc-number metadata refresh:"
                    << query.lastError().text();
         return;
+    }
+
+    // v3: file_path becomes nullable and the jellyfin identity columns are
+    // added. SQLite cannot ALTER a column constraint, so the table is rebuilt
+    // with foreign keys OFF (the playlist_tracks FK survives: it is declared
+    // against the table name "tracks", which exists again after the rename).
+    if (oldVersion < 3) {
+        bool hasJellyfinColumns = false;
+        if (query.exec("PRAGMA table_info(tracks)")) {
+            while (query.next()) {
+                if (query.value("name").toString() == QLatin1String("jellyfin_id")) {
+                    hasJellyfinColumns = true;
+                    break;
+                }
+            }
+        }
+        query.finish();
+
+        if (!hasJellyfinColumns) {
+            query.exec("PRAGMA foreign_keys = OFF;");
+            if (!query.exec("BEGIN IMMEDIATE;")) {
+                qWarning() << "Failed to begin v3 migration:" << query.lastError().text();
+                query.exec("PRAGMA foreign_keys = ON;");
+                return;
+            }
+
+            const bool rebuilt =
+                query.exec(R"(
+                    CREATE TABLE tracks_new (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        file_path TEXT UNIQUE,
+                        file_hash BLOB,
+                        file_size INTEGER DEFAULT 0,
+                        file_mtime INTEGER DEFAULT 0,
+                        title TEXT NOT NULL DEFAULT '',
+                        artist TEXT NOT NULL DEFAULT '',
+                        album TEXT NOT NULL DEFAULT '',
+                        duration INTEGER NOT NULL DEFAULT 0,
+                        track_number INTEGER DEFAULT 0,
+                        disc_number INTEGER DEFAULT 0,
+                        year INTEGER DEFAULT 0,
+                        album_artist TEXT DEFAULT '',
+                        composer TEXT DEFAULT '',
+                        genre TEXT DEFAULT '',
+                        bpm INTEGER DEFAULT 0,
+                        lyrics TEXT DEFAULT '',
+                        replaygain_track_gain REAL,
+                        replaygain_track_peak REAL,
+                        replaygain_album_gain REAL,
+                        replaygain_album_peak REAL,
+                        musicbrainz_trackid TEXT,
+                        musicbrainz_artistid TEXT,
+                        musicbrainz_albumid TEXT,
+                        musicbrainz_albumartistid TEXT,
+                        musicbrainz_releasegroupid TEXT,
+                        musicbrainz_workid TEXT,
+                        acoustid_fingerprint TEXT,
+                        acoustid_id TEXT,
+                        cover_art_path TEXT,
+                        cover_art_mime TEXT,
+                        cover_art_width INTEGER DEFAULT 0,
+                        cover_art_height INTEGER DEFAULT 0,
+                        has_embedded_art BOOLEAN DEFAULT 0,
+                        play_count INTEGER DEFAULT 0,
+                        last_played INTEGER DEFAULT 0,
+                        skip_count INTEGER DEFAULT 0,
+                        rating INTEGER DEFAULT 0,
+                        date_added INTEGER NOT NULL,
+                        date_modified INTEGER NOT NULL,
+                        jellyfin_id TEXT UNIQUE,
+                        jellyfin_server TEXT
+                    );
+                )")
+                && query.exec(R"(
+                    INSERT INTO tracks_new (
+                        id, file_path, file_hash, file_size, file_mtime,
+                        title, artist, album, duration, track_number, disc_number, year,
+                        album_artist, composer, genre, bpm, lyrics,
+                        replaygain_track_gain, replaygain_track_peak,
+                        replaygain_album_gain, replaygain_album_peak,
+                        musicbrainz_trackid, musicbrainz_artistid, musicbrainz_albumid,
+                        musicbrainz_albumartistid, musicbrainz_releasegroupid, musicbrainz_workid,
+                        acoustid_fingerprint, acoustid_id,
+                        cover_art_path, cover_art_mime, cover_art_width, cover_art_height,
+                        has_embedded_art, play_count, last_played, skip_count, rating,
+                        date_added, date_modified
+                    )
+                    SELECT
+                        id, file_path, file_hash, file_size, file_mtime,
+                        title, artist, album, duration, track_number, disc_number, year,
+                        album_artist, composer, genre, bpm, lyrics,
+                        replaygain_track_gain, replaygain_track_peak,
+                        replaygain_album_gain, replaygain_album_peak,
+                        musicbrainz_trackid, musicbrainz_artistid, musicbrainz_albumid,
+                        musicbrainz_albumartistid, musicbrainz_releasegroupid, musicbrainz_workid,
+                        acoustid_fingerprint, acoustid_id,
+                        cover_art_path, cover_art_mime, cover_art_width, cover_art_height,
+                        has_embedded_art, play_count, last_played, skip_count, rating,
+                        date_added, date_modified
+                    FROM tracks;
+                )")
+                && query.exec("DROP TABLE tracks;")
+                && query.exec("ALTER TABLE tracks_new RENAME TO tracks;");
+
+            if (!rebuilt) {
+                qWarning() << "Failed to rebuild tracks table for schema v3:"
+                           << query.lastError().text();
+                query.exec("ROLLBACK;");
+                query.exec("PRAGMA foreign_keys = ON;");
+                return;
+            }
+
+            if (!query.exec("COMMIT;")) {
+                qWarning() << "Failed to commit v3 migration:" << query.lastError().text();
+                query.exec("ROLLBACK;");
+                query.exec("PRAGMA foreign_keys = ON;");
+                return;
+            }
+
+            // The rebuild orphaned every index — recreate them.
+            createIndexes();
+
+            QSqlQuery fkCheck(m_db);
+            if (fkCheck.exec("PRAGMA foreign_key_check;") && fkCheck.next()) {
+                qWarning() << "Foreign key violations detected after v3 migration";
+            }
+            query.exec("PRAGMA foreign_keys = ON;");
+        }
     }
 
     if (!query.exec(QString("PRAGMA user_version = %1;").arg(CURRENT_SCHEMA_VERSION))) {
@@ -389,6 +525,9 @@ LibraryDatabase::Track LibraryDatabase::trackFromQuery(const QSqlQuery &query) c
     track.dateAdded = query.value("date_added").toLongLong();
     track.dateModified = query.value("date_modified").toLongLong();
 
+    track.jellyfinId = query.value("jellyfin_id").toString();
+    track.jellyfinServer = query.value("jellyfin_server").toString();
+
     return track;
 }
 
@@ -442,6 +581,9 @@ QVariantMap LibraryDatabase::trackToMap(const Track &track) const
 
     map["dateAdded"] = track.dateAdded;
     map["dateModified"] = track.dateModified;
+
+    map["jellyfinId"] = track.jellyfinId;
+    map["jellyfinServer"] = track.jellyfinServer;
 
     return map;
 }
@@ -512,8 +654,9 @@ std::optional<qint64> LibraryDatabase::upsertTrack(const Track &track)
                 acoustid_fingerprint, acoustid_id,
                 cover_art_path, cover_art_mime, cover_art_width, cover_art_height, has_embedded_art,
                 play_count, last_played, skip_count, rating,
-                date_added, date_modified
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                date_added, date_modified,
+                jellyfin_id, jellyfin_server
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         )");
 
         query.addBindValue(track.filePath);
@@ -555,6 +698,10 @@ std::optional<qint64> LibraryDatabase::upsertTrack(const Track &track)
         query.addBindValue(track.rating);
         query.addBindValue(now);
         query.addBindValue(now);
+        // Absent jellyfin identity binds as NULL — never as '' (both columns
+        // are UNIQUE and two empty strings would collide).
+        query.addBindValue(track.jellyfinId.isEmpty() ? QVariant() : track.jellyfinId);
+        query.addBindValue(track.jellyfinServer.isEmpty() ? QVariant() : track.jellyfinServer);
     } else {
         // Update existing track
         query.prepare(R"(
@@ -568,7 +715,9 @@ std::optional<qint64> LibraryDatabase::upsertTrack(const Track &track)
                 musicbrainz_albumartistid = ?, musicbrainz_releasegroupid = ?, musicbrainz_workid = ?,
                 acoustid_fingerprint = ?, acoustid_id = ?,
                 cover_art_path = ?, cover_art_mime = ?, cover_art_width = ?, cover_art_height = ?, has_embedded_art = ?,
-                date_modified = ?
+                date_modified = ?,
+                jellyfin_id = COALESCE(?, jellyfin_id),
+                jellyfin_server = COALESCE(?, jellyfin_server)
             WHERE id = ?
         )");
 
@@ -605,6 +754,10 @@ std::optional<qint64> LibraryDatabase::upsertTrack(const Track &track)
         query.addBindValue(track.coverArtHeight);
         query.addBindValue(track.hasEmbeddedArt);
         query.addBindValue(now);
+        // COALESCE keeps the stored jellyfin identity when the incoming track
+        // carries none — rescans of local files must never clear a mapping.
+        query.addBindValue(track.jellyfinId.isEmpty() ? QVariant() : track.jellyfinId);
+        query.addBindValue(track.jellyfinServer.isEmpty() ? QVariant() : track.jellyfinServer);
         query.addBindValue(trackId);
     }
 

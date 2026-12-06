@@ -36,7 +36,7 @@ public:
     void close();
 
     // Schema version
-    static constexpr int CURRENT_SCHEMA_VERSION = 2;
+    static constexpr int CURRENT_SCHEMA_VERSION = 3;
     int schemaVersion() const;
 
     // Track operations
@@ -88,6 +88,9 @@ public:
 
         qint64 dateAdded = 0;
         qint64 dateModified = 0;
+
+        QString jellyfinId;
+        QString jellyfinServer;
     };
 
     // Insert or update a track (upsert by file_path)
