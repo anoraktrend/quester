@@ -19,6 +19,8 @@ QArtistModel::QArtistModel(LibraryDatabase *database, QObject *parent)
         connect(m_database, &LibraryDatabase::trackAdded, this, &QArtistModel::refresh, Qt::QueuedConnection);
         connect(m_database, &LibraryDatabase::trackUpdated, this, &QArtistModel::refresh, Qt::QueuedConnection);
         connect(m_database, &LibraryDatabase::trackRemoved, this, &QArtistModel::refresh, Qt::QueuedConnection);
+        connect(m_database, &LibraryDatabase::libraryChanged, this, &QArtistModel::refresh, Qt::QueuedConnection);
+        connect(m_database, &LibraryDatabase::jellyfinVisibilityChanged, this, &QArtistModel::refresh, Qt::QueuedConnection);
     }
 
     refresh();
@@ -33,13 +35,22 @@ void QArtistModel::refresh()
             album_count,
             track_count,
             first_year,
-            last_year
+            last_year,
+            jellyfin_only
         FROM artists
     )";
+    QStringList clauses;
     if (!m_searchFilter.isEmpty()) {
         QString escaped = m_searchFilter;
         escaped.replace("'", "''");
-        query += QString(" WHERE artist LIKE '%%1%'").arg(escaped);
+        clauses << QString("artist LIKE '%%1%'").arg(escaped);
+    }
+    // Jellyfin-only artists hide while no Jellyfin session is active.
+    if (m_database && !m_database->jellyfinVisible()) {
+        clauses << QStringLiteral("NOT jellyfin_only");
+    }
+    if (!clauses.isEmpty()) {
+        query += " WHERE " + clauses.join(" AND ");
     }
     query += " ORDER BY artist";
     QSqlQueryModel::setQuery(query, m_database->database());

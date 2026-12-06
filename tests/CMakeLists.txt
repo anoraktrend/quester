@@ -15,3 +15,14 @@ target_link_libraries(test_queuemanager
     PRIVATE Qt6::Test Qt6::Network Qt6::Sql Qt6::Multimedia QuesterPlayer QuesterLibrary)
 target_include_directories(test_queuemanager PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
 add_test(NAME test_queuemanager COMMAND test_queuemanager)
+
+# The models are compiled into the quester executable, not a library — the
+# test target compiles their sources directly.
+add_executable(test_models test_models.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src/models/qtrackmodel.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src/models/qalbummodel.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src/models/qartistmodel.cpp)
+target_link_libraries(test_models PRIVATE Qt6::Test Qt6::Sql QuesterLibrary)
+target_include_directories(test_models
+    PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src ${CMAKE_CURRENT_SOURCE_DIR}/../src/library)
+add_test(NAME test_models COMMAND test_models)

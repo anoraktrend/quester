@@ -35,6 +35,8 @@ QAlbumModel::QAlbumModel(LibraryDatabase *database, QObject *parent)
         connect(m_database, &LibraryDatabase::trackAdded, this, &QAlbumModel::refresh, Qt::QueuedConnection);
         connect(m_database, &LibraryDatabase::trackUpdated, this, &QAlbumModel::refresh, Qt::QueuedConnection);
         connect(m_database, &LibraryDatabase::trackRemoved, this, &QAlbumModel::refresh, Qt::QueuedConnection);
+        connect(m_database, &LibraryDatabase::libraryChanged, this, &QAlbumModel::refresh, Qt::QueuedConnection);
+        connect(m_database, &LibraryDatabase::jellyfinVisibilityChanged, this, &QAlbumModel::refresh, Qt::QueuedConnection);
     }
 
     refresh();
@@ -95,6 +97,10 @@ void QAlbumModel::applyFilters()
         QString escaped = m_searchFilter;
         escaped.replace("'", "''");
         clauses << QString("(album LIKE '%%%1%' OR artist LIKE '%%%1%' OR album_artist LIKE '%%%1%')").arg(escaped);
+    }
+    // Jellyfin-only albums hide while no Jellyfin session is active.
+    if (m_database && !m_database->jellyfinVisible()) {
+        clauses << QStringLiteral("NOT jellyfin_only");
     }
     setQuery(clauses.isEmpty() ? QString() : clauses.join(" AND "));
 }

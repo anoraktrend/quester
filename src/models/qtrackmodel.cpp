@@ -32,6 +32,8 @@ QTrackModel::QTrackModel(LibraryDatabase *database, QObject *parent)
         connect(m_database, &LibraryDatabase::trackAdded, this, &QTrackModel::refresh, Qt::QueuedConnection);
         connect(m_database, &LibraryDatabase::trackUpdated, this, &QTrackModel::refresh, Qt::QueuedConnection);
         connect(m_database, &LibraryDatabase::trackRemoved, this, &QTrackModel::refresh, Qt::QueuedConnection);
+        connect(m_database, &LibraryDatabase::libraryChanged, this, &QTrackModel::refresh, Qt::QueuedConnection);
+        connect(m_database, &LibraryDatabase::jellyfinVisibilityChanged, this, &QTrackModel::refresh, Qt::QueuedConnection);
     }
 
     refresh();
@@ -42,6 +44,11 @@ void QTrackModel::setQuery(const QString &query)
     QString fullQuery = m_baseQuery;
     if (!query.isEmpty()) {
         fullQuery += " WHERE " + query;
+    }
+    // Streaming rows hide while no Jellyfin session is active.
+    if (m_database && !m_database->jellyfinVisible()) {
+        fullQuery += query.isEmpty() ? " WHERE file_path IS NOT NULL"
+                                     : " AND file_path IS NOT NULL";
     }
     fullQuery += " ORDER BY artist, album, disc_number, track_number, title COLLATE NOCASE";
     qDebug() << "QTrackModel::setQuery - fullQuery:" << fullQuery;
