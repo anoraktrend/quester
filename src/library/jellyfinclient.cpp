@@ -9,6 +9,7 @@
 #include <QSettings>
 #include <QStandardPaths>
 #include <QSysInfo>
+#include <QTimer>
 #include <QUuid>
 #include <QUrlQuery>
 
@@ -340,6 +341,7 @@ void JellyfinClient::syncLibrary()
     m_coversInFlight = 0;
     m_nextStartIndex = 0;
     m_tracksRequested = false;
+    m_pageRetries = 0;
     // One O(1)-lookup index for the whole sync instead of a full-table scan
     // per item (a 52k-row library would freeze the GUI per unmatched item).
     if (m_db) {
@@ -471,18 +473,30 @@ void JellyfinClient::requestTracksPage()
                     m_matchIndexValid = true;
                 }
 
-                // Upsert the page as one transaction.
+                // Upsert the page as one transaction. If the database is
+                // locked (a scan mid-write), re-fetch this page shortly
+                // instead of dropping its tracks.
                 if (m_db && m_db->transaction()) {
                     for (const JellyfinItem &item : items) {
                         m_seenItemIds.append(item.id);
                         upsertSyncedTrack(item);
                     }
-                    m_db->commit();
-                } else {
-                    for (const JellyfinItem &item : items) {
-                        m_seenItemIds.append(item.id);
-                        upsertSyncedTrack(item);
+                    if (!m_db->commit()) {
+                        qWarning() << "Jellyfin sync: failed to commit tracks page";
                     }
+                } else if (++m_pageRetries <= 5) {
+                    m_nextStartIndex -= items.size();
+                    qWarning() << "Jellyfin sync: tracks page locked, retrying"
+                               << m_pageRetries << "/5";
+                    QTimer::singleShot(1000, this, [this, generation] {
+                        if (generation == m_generation && m_syncing) {
+                            requestTracksPage();
+                        }
+                    });
+                    return;
+                } else {
+                    finishSync(false, QStringLiteral("database is locked — try again after the library scan finishes"));
+                    return;
                 }
 
                 if (!items.isEmpty() && m_nextStartIndex < total) {
@@ -567,7 +581,11 @@ LibraryDatabase::Track JellyfinClient::itemToTrack(const JellyfinItem &item) con
         item.providerIds.value(QStringLiteral("MusicBrainzAlbumArtist")).toString();
     track.musicBrainzReleaseGroupId =
         item.providerIds.value(QStringLiteral("MusicBrainzReleaseGroup")).toString();
-    track.coverArtPath = m_albumCovers.value(item.albumId);
+    // Cover paths follow the existing convention (file:// URLs — QML Image
+    // sources resolve bare paths against the qrc base otherwise).
+    const QString coverPath = m_albumCovers.value(item.albumId);
+    track.coverArtPath =
+        coverPath.isEmpty() ? QString() : QUrl::fromLocalFile(coverPath).toString();
     return track;
 }
 

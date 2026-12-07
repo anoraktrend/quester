@@ -110,6 +110,7 @@ private:
     int m_coverCursor = 0;
     int m_coversInFlight = 0;
     int m_nextStartIndex = 0;
+    int m_pageRetries = 0;
     bool m_tracksRequested = false;
     bool m_matchIndexValid = false;
     LibraryDatabase::LocalTrackMatchIndex m_matchIndex;

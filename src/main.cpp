@@ -525,8 +525,32 @@ auto main(int argc, char *argv[]) -> int
                      [&libraryDatabase, &jellyfinClient]() {
                          libraryDatabase.setJellyfinVisible(jellyfinClient.connected());
                      });
-    // Sync shortly after startup when a session was restored.
-    QTimer::singleShot(500, &jellyfinClient, &JellyfinClient::syncLibrary);
+    // Sync after the startup scan completes: the scan writes continuously for
+    // minutes on large libraries, and both writers fighting over the database
+    // starves one of them. (Rescans later coexist via busy timeouts.)
+    if (libraryScanner.isScanning()) {
+        // One-shot: whichever fires first disconnects both and starts the sync.
+        QObject::connect(&libraryScanner, &MediaLibraryScanner::scanCompleted, &jellyfinClient,
+                         [&libraryScanner, &jellyfinClient]() {
+                             QObject::disconnect(&libraryScanner, &MediaLibraryScanner::scanCompleted,
+                                                 &jellyfinClient, nullptr);
+                             QObject::disconnect(&libraryScanner, &MediaLibraryScanner::scanCancelled,
+                                                 &jellyfinClient, nullptr);
+                             jellyfinClient.syncLibrary();
+                         },
+                         Qt::QueuedConnection);
+        QObject::connect(&libraryScanner, &MediaLibraryScanner::scanCancelled, &jellyfinClient,
+                         [&libraryScanner, &jellyfinClient]() {
+                             QObject::disconnect(&libraryScanner, &MediaLibraryScanner::scanCompleted,
+                                                 &jellyfinClient, nullptr);
+                             QObject::disconnect(&libraryScanner, &MediaLibraryScanner::scanCancelled,
+                                                 &jellyfinClient, nullptr);
+                             jellyfinClient.syncLibrary();
+                         },
+                         Qt::QueuedConnection);
+    } else {
+        QTimer::singleShot(500, &jellyfinClient, &JellyfinClient::syncLibrary);
+    }
 
     QObject::connect(&playlistManager, &PlaylistManager::playlistCreated, &playlistModel,
                      [&playlistModel](qint64, const QString &) { playlistModel.refresh(); },

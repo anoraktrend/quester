@@ -349,7 +349,9 @@ private slots:
         QVERIFY(streamed.has_value());
         QVERIFY(streamed->filePath.isEmpty());
         QVERIFY(!streamed->coverArtPath.isEmpty());
-        QVERIFY(QFile::exists(streamed->coverArtPath));
+        // Covers follow the file:// URL convention shared with local rows.
+        QCOMPARE(QUrl(streamed->coverArtPath).scheme(), QStringLiteral("file"));
+        QVERIFY(QFile::exists(QUrl(streamed->coverArtPath).toLocalFile()));
         QCOMPARE(trackCount(), 2);
 
         bool sawAlbumsQuery = false;
