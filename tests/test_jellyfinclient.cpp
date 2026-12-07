@@ -473,6 +473,35 @@ private slots:
         QCOMPARE(q.value(0).toInt(), 1);                                 // one album tile
     }
 
+    void syncHandlesTaglessItems()
+    {
+        // Game OSTs etc. arrive with no artist/album metadata at all — the
+        // item's string fields are missing, not empty. The row must still
+        // insert (NOT NULL columns get '' — a null QString binds as NULL).
+        startSyncTest();
+
+        enqueueAuth();
+        m_server->enqueue(200, QByteArrayLiteral(
+                                   "{\"Items\":[],\"TotalRecordCount\":0}"));
+        m_server->enqueue(200, QByteArrayLiteral(
+                                   "{\"Items\":[{\"Id\":\"trT\",\"Name\":\"01. Cavestorytext\","
+                                   "\"Type\":\"Audio\",\"RunTimeTicks\":500000000}],"
+                                   "\"TotalRecordCount\":1}"));
+
+        QSignalSpy finishedSpy(m_client, &JellyfinClient::syncFinished);
+        m_client->connectToServer(m_server->baseUrl(), QStringLiteral("test"),
+                                  QStringLiteral("test"));
+        spinUntil([&finishedSpy] { return finishedSpy.count() > 0; }, 10000);
+        QVERIFY(finishedSpy.first().at(0).toBool());
+
+        const auto streamed = m_db->getTrackByJellyfinId(QStringLiteral("trT"));
+        QVERIFY(streamed.has_value());
+        QCOMPARE(streamed->title, QStringLiteral("01. Cavestorytext"));
+        QCOMPARE(streamed->artist, QStringLiteral(""));
+        QCOMPARE(streamed->album, QStringLiteral(""));
+        QCOMPARE(trackCount(), 1);
+    }
+
     void reauthenticatesOnceOn401()
     {
         startSyncTest();

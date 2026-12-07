@@ -340,6 +340,7 @@ private slots:
         mapped.title = QStringLiteral("Midnight Pretenders");
         mapped.artist = QStringLiteral("亜蘭知子");
         mapped.album = QStringLiteral("浮遊空間");
+        mapped.coverArtPath = QStringLiteral("file:///local/art.png");
         mapped.jellyfinId = QStringLiteral("jf-m1");
         mapped.jellyfinServer = QStringLiteral("https://s");
         mapped.playCount = 5;
@@ -351,6 +352,7 @@ private slots:
         updated.artist = QStringLiteral("亜蘭知子");
         updated.album = QStringLiteral("浮遊空間");
         updated.duration = 344000;
+        updated.coverArtPath = QStringLiteral("file:///jellyfin/cover.png"); // must NOT apply
         updated.jellyfinId = QStringLiteral("jf-m1");
         updated.jellyfinServer = QStringLiteral("https://s");
         QVERIFY(db.updateStreamingTrack(updated));
@@ -362,6 +364,28 @@ private slots:
         QCOMPARE(back->lastPlayed, qint64(1000));
         QCOMPARE(back->title, QStringLiteral("Midnight Pretenders (Remastered)"));
         QCOMPARE(back->duration, qint64(344000));
+        QCOMPARE(back->coverArtPath, QStringLiteral("file:///local/art.png")); // local art survives
+
+        // A STREAMING row's cover is refreshed (it has no local artwork).
+        LibraryDatabase::Track stream;
+        stream.title = QStringLiteral("Streamed Song");
+        stream.artist = QStringLiteral("A");
+        stream.album = QStringLiteral("AL");
+        stream.jellyfinId = QStringLiteral("jf-s9");
+        stream.jellyfinServer = QStringLiteral("https://s");
+        QVERIFY(db.insertStreamingTrack(stream).has_value());
+
+        LibraryDatabase::Track streamUpdate;
+        streamUpdate.title = QStringLiteral("Streamed Song");
+        streamUpdate.artist = QStringLiteral("A");
+        streamUpdate.album = QStringLiteral("AL");
+        streamUpdate.coverArtPath = QStringLiteral("file:///jellyfin/cached.png");
+        streamUpdate.jellyfinId = QStringLiteral("jf-s9");
+        streamUpdate.jellyfinServer = QStringLiteral("https://s");
+        QVERIFY(db.updateStreamingTrack(streamUpdate));
+
+        QCOMPARE(db.getTrackByJellyfinId(QStringLiteral("jf-s9"))->coverArtPath,
+                 QStringLiteral("file:///jellyfin/cached.png"));
     }
 
     void removeStaleStreamingTracksSparesLocalAndMapped()

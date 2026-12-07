@@ -1266,7 +1266,10 @@ bool LibraryDatabase::updateStreamingTrack(const Track &track)
             musicbrainz_albumid = COALESCE(NULLIF(?, ''), musicbrainz_albumid),
             musicbrainz_albumartistid = COALESCE(NULLIF(?, ''), musicbrainz_albumartistid),
             musicbrainz_releasegroupid = COALESCE(NULLIF(?, ''), musicbrainz_releasegroupid),
-            musicbrainz_workid = COALESCE(NULLIF(?, ''), musicbrainz_workid)
+            musicbrainz_workid = COALESCE(NULLIF(?, ''), musicbrainz_workid),
+            cover_art_path = CASE WHEN file_path IS NULL
+                                  THEN COALESCE(NULLIF(?, ''), cover_art_path)
+                                  ELSE cover_art_path END
         WHERE jellyfin_id = ?
     )");
 
@@ -1289,6 +1292,9 @@ bool LibraryDatabase::updateStreamingTrack(const Track &track)
     query.addBindValue(track.musicBrainzAlbumArtistId);
     query.addBindValue(track.musicBrainzReleaseGroupId);
     query.addBindValue(track.musicBrainzWorkId);
+    // Streaming rows refresh their Jellyfin cover; mapped/local rows keep the
+    // local artwork.
+    query.addBindValue(track.coverArtPath);
     query.addBindValue(track.jellyfinId);
 
     if (!query.exec()) {

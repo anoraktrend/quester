@@ -559,33 +559,43 @@ void JellyfinClient::upsertSyncedTrack(const JellyfinItem &item)
 
 LibraryDatabase::Track JellyfinClient::itemToTrack(const JellyfinItem &item) const
 {
+    // Missing JSON fields parse to NULL QStrings, and Qt binds a null QString
+    // as SQL NULL — the NOT NULL columns (title/artist/album) need non-null
+    // empties.
+    const auto nonNull = [](const QString &value) {
+        return value.isNull() ? QString(QStringLiteral("")) : value;
+    };
+
     LibraryDatabase::Track track;
     track.jellyfinId = item.id;
     track.jellyfinServer = m_serverUrl;
-    track.title = item.name;
-    track.artist = !item.artistName.isEmpty() ? item.artistName : item.albumArtistName;
-    track.album = item.albumName;
-    track.albumArtist = !item.albumArtistName.isEmpty() ? item.albumArtistName : item.artistName;
+    track.title = nonNull(item.name);
+    track.artist = !item.artistName.isEmpty() ? nonNull(item.artistName)
+                                              : nonNull(item.albumArtistName);
+    track.album = nonNull(item.albumName);
+    track.albumArtist = !item.albumArtistName.isEmpty() ? nonNull(item.albumArtistName)
+                                                        : nonNull(item.artistName);
     track.duration = item.runTimeTicks / 10000;
     track.trackNumber = item.trackNumber;
     track.discNumber = item.discNumber;
     track.year = item.productionYear;
-    track.genre = item.genre;
+    track.genre = nonNull(item.genre);
     track.musicBrainzTrackId =
-        item.providerIds.value(QStringLiteral("MusicBrainzTrack")).toString();
+        nonNull(item.providerIds.value(QStringLiteral("MusicBrainzTrack")).toString());
     track.musicBrainzAlbumId =
-        item.providerIds.value(QStringLiteral("MusicBrainzAlbum")).toString();
+        nonNull(item.providerIds.value(QStringLiteral("MusicBrainzAlbum")).toString());
     track.musicBrainzArtistId =
-        item.providerIds.value(QStringLiteral("MusicBrainzArtist")).toString();
+        nonNull(item.providerIds.value(QStringLiteral("MusicBrainzArtist")).toString());
     track.musicBrainzAlbumArtistId =
-        item.providerIds.value(QStringLiteral("MusicBrainzAlbumArtist")).toString();
+        nonNull(item.providerIds.value(QStringLiteral("MusicBrainzAlbumArtist")).toString());
     track.musicBrainzReleaseGroupId =
-        item.providerIds.value(QStringLiteral("MusicBrainzReleaseGroup")).toString();
+        nonNull(item.providerIds.value(QStringLiteral("MusicBrainzReleaseGroup")).toString());
+    track.musicBrainzWorkId = QString(QStringLiteral(""));
     // Cover paths follow the existing convention (file:// URLs — QML Image
     // sources resolve bare paths against the qrc base otherwise).
     const QString coverPath = m_albumCovers.value(item.albumId);
     track.coverArtPath =
-        coverPath.isEmpty() ? QString() : QUrl::fromLocalFile(coverPath).toString();
+        coverPath.isEmpty() ? QString(QStringLiteral("")) : QUrl::fromLocalFile(coverPath).toString();
     return track;
 }
 
