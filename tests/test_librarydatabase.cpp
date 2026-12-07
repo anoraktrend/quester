@@ -90,6 +90,20 @@ class TestLibraryDatabase : public QObject {
     }
 
 private slots:
+    void initializeSetsBusyTimeout()
+    {
+        // Two connections write this database concurrently (library sync on
+        // the main connection, the scanner's background connection) — without
+        // a busy timeout a lock collision fails instantly and the sync
+        // silently drops tracks.
+        LibraryDatabase db;
+        QVERIFY(db.initialize(m_dir.path() + QStringLiteral("/busy.db")));
+        QSqlQuery q(db.m_db);
+        QVERIFY(q.exec(QStringLiteral("PRAGMA busy_timeout")));
+        QVERIFY(q.next());
+        QCOMPARE(q.value(0).toInt(), 5000);
+    }
+
     void freshDatabaseIsV3()
     {
         LibraryDatabase db;

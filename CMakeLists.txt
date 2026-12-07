@@ -377,8 +377,9 @@ endif()
 # =============================================================================
 if(NOT APPLE)
     # Linux installation
-    install(TARGETS quester
+    install(TARGETS quester QuesterPlayer QuesterLibrary
         RUNTIME DESTINATION ${KDE_INSTALL_BINDIR}
+        LIBRARY DESTINATION ${KDE_INSTALL_LIBDIR}
     )
 
     install(FILES ${CMAKE_CURRENT_SOURCE_DIR}/resources/Quester.svg

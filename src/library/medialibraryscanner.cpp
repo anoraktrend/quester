@@ -56,7 +56,10 @@ QSqlDatabase MediaLibraryScanner::createBackgroundConnection()
     query.exec("PRAGMA cache_size=-32768;"); // 32MB cache
     query.exec("PRAGMA temp_store=MEMORY;");
     query.exec("PRAGMA foreign_keys=ON;");
-    
+    // The Jellyfin sync writes on the main connection while this one scans —
+    // wait for the lock instead of failing the upsert instantly.
+    query.exec("PRAGMA busy_timeout=5000;");
+
     return db;
 }
 

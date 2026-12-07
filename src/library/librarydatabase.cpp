@@ -51,6 +51,9 @@ bool LibraryDatabase::initialize(const QString &dbPath)
     query.exec("PRAGMA cache_size=-32768;"); // 32MB cache
     query.exec("PRAGMA temp_store=MEMORY;");
     query.exec("PRAGMA foreign_keys=ON;");
+    // The scanner's background connection writes concurrently — wait for the
+    // lock instead of failing the write (and dropping a track) instantly.
+    query.exec("PRAGMA busy_timeout=5000;");
 
     createTables();
     runMigrations();
@@ -2031,7 +2034,18 @@ void LibraryDatabase::setRating(qint64 trackId, int rating)
 
 bool LibraryDatabase::transaction()
 {
-    return m_db.transaction();
+    // BEGIN IMMEDIATE acquires the write lock up front. A plain BEGIN
+    // (deferred) starts a WAL read snapshot at the first statement; when the
+    // scanner's background connection commits during that snapshot, the
+    // page's later writes hit a read-upgrade deadlock — SQLITE_BUSY returned
+    // IMMEDIATELY, bypassing the busy timeout. That is what dropped tracks
+    // during the startup sync.
+    QSqlQuery query(m_db);
+    if (!query.exec("BEGIN IMMEDIATE;")) {
+        qWarning() << "Failed to begin transaction:" << query.lastError().text();
+        return false;
+    }
+    return true;
 }
 
 bool LibraryDatabase::commit()
