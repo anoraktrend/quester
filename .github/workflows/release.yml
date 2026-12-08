@@ -13,7 +13,7 @@ permissions:
 
 jobs:
   macos:
-    runs-on: macos-15
+    runs-on: macos-15-intel
     timeout-minutes: 360
     steps:
       - uses: actions/checkout@v4
@@ -87,11 +87,15 @@ jobs:
           retention-days: 7
 
   linux:
-    runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
-        libc: [glibc, musl]
+        include:
+          - { libc: glibc, arch: x86_64, runs-on: ubuntu-24.04 }
+          - { libc: glibc, arch: arm64, runs-on: ubuntu-24.04-arm }
+          - { libc: musl, arch: x86_64, runs-on: ubuntu-24.04 }
+          - { libc: musl, arch: arm64, runs-on: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runs-on }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -123,7 +127,7 @@ jobs:
               cmake --install /src/build
               mkdir -p /src/dist
               tar -C /src/stage -czf \
-                "/src/dist/quester-${VERSION}-linux-glibc-x86_64.tar.gz" .
+                "/src/dist/quester-${VERSION}-linux-glibc-${{ matrix.arch }}.tar.gz" .
             '
 
       - name: Build with Clang (musl)
@@ -148,12 +152,12 @@ jobs:
               cmake --install /src/build
               mkdir -p /src/dist
               tar -C /src/stage -czf \
-                "/src/dist/quester-${VERSION}-linux-musl-x86_64.tar.gz" .
+                "/src/dist/quester-${VERSION}-linux-musl-${{ matrix.arch }}.tar.gz" .
             '
 
       - uses: actions/upload-artifact@v4
         with:
-          name: quester-linux-${{ matrix.libc }}
+          name: quester-linux-${{ matrix.libc }}-${{ matrix.arch }}
           path: dist/*.tar.gz
           if-no-files-found: error
           retention-days: 7
