@@ -56,8 +56,12 @@ find_package(Qt6 6.8 REQUIRED COMPONENTS
     Concurrent
     Xml
     OpenGL
-    DBus
 )
+
+# D-Bus exists on desktop Linux only (MPRIS) — Android has no D-Bus.
+if(UNIX AND NOT APPLE AND NOT ANDROID)
+    find_package(Qt6 6.8 REQUIRED COMPONENTS DBus)
+endif()
 
 qt_policy(SET QTP0001 NEW)
 qt_policy(SET QTP0004 NEW)
@@ -69,13 +73,16 @@ find_package(KF6 6.8 REQUIRED COMPONENTS
     Config
     ConfigWidgets
     CoreAddons
-    DBusAddons
     I18n
     Notifications
-    StatusNotifierItem
     WidgetsAddons
     KIO
 )
+
+# D-Bus-backed frameworks: desktop Linux only (MPRIS, system tray)
+if(UNIX AND NOT APPLE AND NOT ANDROID)
+    find_package(KF6 6.8 REQUIRED COMPONENTS DBusAddons StatusNotifierItem)
+endif()
 
 if(UNIX AND NOT APPLE AND NOT ANDROID)
     include(KDEInstallDirs)
@@ -94,7 +101,7 @@ if(PkgConfig_FOUND)
 endif()
 
 # Linux audio (PulseAudio/PipeWire)
-if(UNIX AND NOT APPLE)
+if(UNIX AND NOT APPLE AND NOT ANDROID)
     pkg_check_modules(PULSEAUDIO REQUIRED IMPORTED_TARGET libpulse)
     pkg_check_modules(LIBPULSE_SIMPLE REQUIRED IMPORTED_TARGET libpulse-simple)
     pkg_check_modules(PIPEWIRE REQUIRED IMPORTED_TARGET libpipewire-0.3)
@@ -248,13 +255,19 @@ qt_add_executable(quester
     src/models/qplaylistmodel.cpp
     src/settingswrapper.cpp
     src/settingswrapper.h
-    src/trayicon.cpp
-    src/trayicon.h
     ${quester_resources}
 )
 
-# D-Bus (Linux only)
-if(NOT APPLE)
+# System tray: desktop only (no StatusNotifierItem on Android)
+if(NOT ANDROID)
+    target_sources(quester PRIVATE
+        src/trayicon.cpp
+        src/trayicon.h
+    )
+endif()
+
+# D-Bus (desktop Linux only — MPRIS)
+if(UNIX AND NOT APPLE AND NOT ANDROID)
     target_sources(quester PRIVATE
         src/dbus.cpp
         src/dbus.h
@@ -291,10 +304,8 @@ qt_add_qml_module(quester
 target_link_libraries(quester PRIVATE
     KF6::Kirigami
     KF6::CoreAddons
-    KF6::DBusAddons
     KF6::I18n
     KF6::Notifications
-    KF6::StatusNotifierItem
     KF6::WidgetsAddons
     KF6::KIOCore
     KF6::KIOWidgets
@@ -311,21 +322,29 @@ target_link_libraries(quester PRIVATE
     Qt6::Concurrent
     Qt6::Xml
     Qt6::OpenGL
-    Qt6::DBus
     Gist
     QuesterLibrary
     QuesterPlayer
 )
 
+# Desktop-Linux-only: MPRIS (D-Bus) and the system-tray icon
+if(UNIX AND NOT APPLE AND NOT ANDROID)
+    target_link_libraries(quester PRIVATE
+        KF6::DBusAddons
+        KF6::StatusNotifierItem
+        Qt6::DBus
+    )
+endif()
+
 # Platform-specific
-if(NOT APPLE)
+if(UNIX AND NOT APPLE AND NOT ANDROID)
     target_link_libraries(quester PRIVATE
         PkgConfig::LIBPULSE_SIMPLE
         PkgConfig::PULSEAUDIO
         PkgConfig::PIPEWIRE
         PkgConfig::SPA
     )
-else()
+elseif(APPLE)
     target_link_libraries(quester PRIVATE
         "-framework AudioToolbox"
         "-framework CoreAudio"
@@ -375,7 +394,15 @@ endif()
 # =============================================================================
 # INSTALLATION
 # =============================================================================
-if(NOT APPLE)
+if(ANDROID)
+    # Android installation: the executable target is a module library
+    # (libquester_<abi>.so) that androiddeployqt packages into the APK.
+    # NOTE: KDE_INSTALL_* vars are undefined here (KDEInstallDirs is
+    # desktop-Linux only), so destinations are literal.
+    install(TARGETS quester
+        LIBRARY DESTINATION bin
+    )
+elseif(NOT APPLE)
     # Linux installation
     install(TARGETS quester QuesterPlayer QuesterLibrary
         RUNTIME DESTINATION ${KDE_INSTALL_BINDIR}
@@ -398,7 +425,7 @@ if(NOT APPLE)
     install(DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/presets/visualizerGradients/
         DESTINATION /etc/xdg/Quester/presets
     )
-else()
+elseif(APPLE)
     # macOS installation
     set_target_properties(quester PROPERTIES
         MACOSX_BUNDLE YES

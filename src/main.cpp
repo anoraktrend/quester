@@ -1,5 +1,7 @@
 #include "audiovisualizer.h"
+#ifndef Q_OS_ANDROID
 #include "dbus.h"
+#endif
 
 // New library/backend headers
 #include "library/librarydatabase.h"
@@ -40,7 +42,9 @@
 #include <QStandardPaths>
 #include <QUrl>
 #include <QtGlobal>
+#ifndef Q_OS_ANDROID
 #include <QDBusMetaType>
+#endif
 #include <unistd.h>
 #include <fcntl.h>
 #include <cstring>
@@ -58,7 +62,9 @@
 #define UNW_LOCAL_ONLY
 #include <libunwind.h>
 #endif
-#if __has_include(<execinfo.h>)
+#if __has_include(<execinfo.h>) && !defined(Q_OS_ANDROID)
+// bionic exposes execinfo.h only from API 33 — the Qt Android toolchain
+// targets API 28, so the declarations are absent
 #include <execinfo.h>
 #define QUESTER_HAS_EXECINFO 1
 #endif
@@ -427,7 +433,7 @@ auto main(int argc, char *argv[]) -> int
         });
     }
 
-#ifndef __APPLE__
+#if !defined(__APPLE__) && !defined(__ANDROID__)
     // MPRIS over D-Bus is Linux-only; macOS has no D-Bus session bus
     qRegisterMetaType<QList<QDBusObjectPath>>();
     qRegisterMetaType<QList<QVariantMap>>();
@@ -448,7 +454,7 @@ auto main(int argc, char *argv[]) -> int
         audioVisualizer.setAudioSource(audioSource);
     }
 
-#ifndef __APPLE__
+#if !defined(__APPLE__) && !defined(__ANDROID__)
     qmlRegisterUncreatableType<DBusService>("net.helltop.quester", 1, 0, "DBusService", "Enums");
 #endif
 
@@ -495,13 +501,15 @@ auto main(int argc, char *argv[]) -> int
     // Create SettingsWrapper
     SettingsWrapper settingsWrapper;
 
-#ifndef __APPLE__
+#if !defined(__APPLE__) && !defined(__ANDROID__)
     // Create DBusService wired to new Qt Multimedia backend
     DBusService dbusService(&mediaPlayerManager, &queueManager, &playlistManager);
 #endif
 
+#ifndef Q_OS_ANDROID
     // System tray (KStatusNotifierItem); window is attached once QML loads
     TrayIcon trayIcon(nullptr, &mediaPlayerManager);
+#endif
 
     // Create model instances
     QTrackModel trackModel(&libraryDatabase);
@@ -577,7 +585,7 @@ auto main(int argc, char *argv[]) -> int
     qmlRegisterSingletonInstance("net.helltop.quester", 1, 0, "StatisticsManager", &statisticsManager);
 
     // Set context properties for QML (models as context properties)
-#ifndef __APPLE__
+#ifndef Q_OS_ANDROID
     engine.rootContext()->setContextProperty(QStringLiteral("dbusService"), &dbusService);
 #endif
     engine.rootContext()->setContextProperty(QStringLiteral("AudioVisualizer"), &audioVisualizer);
@@ -646,8 +654,12 @@ auto main(int argc, char *argv[]) -> int
         &engine,
         &QQmlApplicationEngine::objectCreated,
         &app,
-        [&mainWindow, &trayIcon, &albumModel, &artistModel, url
-#ifndef __APPLE__
+        [&mainWindow,
+#ifndef Q_OS_ANDROID
+         &trayIcon,
+#endif
+         &albumModel, &artistModel, url
+#ifndef Q_OS_ANDROID
          , &dbusService
 #endif
         ](QObject *obj, const QUrl &objUrl) -> void {
@@ -657,10 +669,12 @@ auto main(int argc, char *argv[]) -> int
             }
             if (auto *win = qobject_cast<QQuickWindow *>(obj)) {
                 mainWindow = win;
-#ifndef __APPLE__
+#if !defined(__APPLE__) && !defined(__ANDROID__)
                 dbusService.setWindow(win);
 #endif
+#ifndef Q_OS_ANDROID
                 trayIcon.setWindow(win);
+#endif
 
                 // Debug: offscreen screenshot capture of the library view modes.
                 // Enable with QUESTER_SHOTS_DIR=/path/to/dir

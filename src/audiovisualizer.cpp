@@ -90,7 +90,7 @@ static void monstercat_filter(
 
 // --- PulseAudioInput Implementation ---
 
-#ifndef __APPLE__
+#if !defined(__APPLE__) && !defined(__ANDROID__)
 PulseAudioInput::PulseAudioInput(QObject *parent)
     : AudioInput(parent)
 {}
@@ -704,7 +704,9 @@ AudioVisualizer::AudioVisualizer(QObject *parent)
 
     QSettings settings(QStringLiteral("Quester"), QStringLiteral("Quester"));
     m_topDown = settings.value(QStringLiteral("visualizerTopDown"), false).toBool();
-#ifdef __APPLE__
+#ifdef Q_OS_ANDROID
+    m_audioSource = settings.value(QStringLiteral("audioSource"), QStringLiteral("decoder")).toString();
+#elif defined(__APPLE__)
     m_audioSource = settings.value(QStringLiteral("audioSource"), QStringLiteral("coreaudio")).toString();
 #else
     m_audioSource = settings.value(QStringLiteral("audioSource"), QStringLiteral("pipewire")).toString();
@@ -889,7 +891,7 @@ void AudioVisualizer::start()
     if (QFile::exists(fifoPath)) {
         m_input = new FifoInput(fifoPath, this);
     } else if (m_audioSource == QStringLiteral("pipewire")) {
-#ifndef __APPLE__
+#if !defined(__APPLE__) && !defined(__ANDROID__)
         m_input = new PipeWireInput(this);
 #endif
     } else if (m_audioSource == QStringLiteral("fifo")) {
@@ -899,7 +901,7 @@ void AudioVisualizer::start()
         m_input = new CoreAudioInput(this);
 #endif
     } else {
-#ifndef __APPLE__
+#if !defined(__APPLE__) && !defined(__ANDROID__)
         m_input = new PulseAudioInput(this);
 #endif
     }

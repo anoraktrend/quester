@@ -8,7 +8,7 @@
 #include <QByteArray>
 #include <QtMultimedia/QAudioSource>
 #include <QtMultimedia/QAudioFormat>
-#ifndef __APPLE__
+#if !defined(__APPLE__) && !defined(__ANDROID__)
 #include <pulse/pulseaudio.h>
 #include <pulse/simple.h>
 #include <pulse/error.h>
@@ -50,7 +50,7 @@ signals:
     void error(const QString &errorString);
 };
 
-#ifndef __APPLE__
+#if !defined(__APPLE__) && !defined(__ANDROID__)
 class PulseAudioInput : public AudioInput
 {
     Q_OBJECT
@@ -87,7 +87,7 @@ private:
 };
 #endif
 
-#ifndef __APPLE__
+#if !defined(__APPLE__) && !defined(__ANDROID__)
 class PipeWireInput : public AudioInput
 {
     Q_OBJECT
