@@ -58,6 +58,9 @@
 #include <QMutex>
 #include <csignal>
 #include <cstdint>
+#ifdef Q_OS_ANDROID
+#include <android/log.h>
+#endif
 #if defined(QUESTER_USE_LIBUNWIND)
 #define UNW_LOCAL_ONLY
 #include <libunwind.h>
@@ -194,6 +197,16 @@ void myMessageHandler(QtMsgType type, const QMessageLogContext &context, const Q
     case QtFatalMsg:    txt = QStringLiteral("FATAL: %1").arg(msg); break;
     }
 
+#ifdef Q_OS_ANDROID
+    // No writable app logs are reachable without run-as on a release build —
+    // mirror every Qt message to logcat (tag: quester).
+    const android_LogPriority prio = type == QtDebugMsg   ? ANDROID_LOG_DEBUG
+                                     : type == QtInfoMsg     ? ANDROID_LOG_INFO
+                                     : type == QtWarningMsg  ? ANDROID_LOG_WARN
+                                     : type == QtCriticalMsg ? ANDROID_LOG_ERROR
+                                                             : ANDROID_LOG_FATAL;
+    __android_log_print(prio, "quester", "%s", qPrintable(txt));
+#endif
     if (g_logFile && g_logFile->isOpen()) {
         QTextStream out(g_logFile.get());
         out << QDateTime::currentDateTime().toString(QStringLiteral("yyyy-MM-dd HH:mm:ss.zzz ")) << txt << Qt::endl;
