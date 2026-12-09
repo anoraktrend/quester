@@ -11,6 +11,8 @@ Kirigami.ApplicationWindow {
     id: window
 
     property real fontScale: Math.max(0.8, Math.min(width, height) / 600)
+    // Phone surfaces get more compact transport controls
+    property real controlScale: Qt.platform.os === "android" ? 0.72 : 1.0
     property string lastfmAuthToken
     property bool selectionMode: false
     property var selectedAlbums: []
@@ -573,6 +575,9 @@ Kirigami.ApplicationWindow {
     // === GLOBAL DRAWER ===
     globalDrawer: Kirigami.GlobalDrawer {
         isMenu: true
+        // Kirigami's default page/drawer background is light on Android —
+        // force the themed colors so nothing renders pure white.
+        background: Rectangle { color: themeViewBackgroundColor }
         actions: [
             Kirigami.Action { icon.name: "view-refresh"; text: qsTr("Refresh Library"); onTriggered: libraryScanner.rescanAll() },
             Kirigami.Action { icon.name: "document-open-folder"; text: qsTr("Library"); onTriggered: coverFlow.state = "libraryView" },
@@ -583,6 +588,7 @@ Kirigami.ApplicationWindow {
     }
 
     pageStack.initialPage: Kirigami.Page {
+        background: Rectangle { color: themeBackgroundColor }
         property alias coverFlow: coverFlow
 
         function goToVisualizer() {
@@ -632,7 +638,7 @@ Kirigami.ApplicationWindow {
 
         footer: Item {
             id: bottomControls
-            height: 100
+            height: Qt.platform.os === "android" ? 84 : 100
             z: 20
 
             Item {
@@ -768,7 +774,7 @@ Kirigami.ApplicationWindow {
                         }
                     }
 
-                    RowLayout { spacing: 15
+                    RowLayout { spacing: 8
                         Button {
                             icon.name: QueueManager.shuffle ? "media-playlist-shuffle" : "media-playlist-normal"
                             icon.color: QueueManager.shuffle ? themeHighlightColor : themeTextColor
@@ -780,7 +786,7 @@ Kirigami.ApplicationWindow {
                             ToolTip.text: qsTr("Toggle shuffle")
                         }
                         Button { contentItem: MIcon { glyph: "skip_previous"; breezeName: "media-skip-backward"; size: 22 * fontScale; color: themeTextColor } onClicked: MediaPlayerManager.previous(); flat: true; ToolTip.visible: hovered; ToolTip.text: qsTr("Previous") }
-                        Button { contentItem: MIcon { glyph: MediaPlayerManager.state === MediaPlayerManager.Playing ? "pause" : "play_arrow"; breezeName: MediaPlayerManager.state === MediaPlayerManager.Playing ? "media-playback-pause" : "media-playback-start"; size: 24 * fontScale; color: themeTextColor } onClicked: MediaPlayerManager.state === MediaPlayerManager.Playing ? MediaPlayerManager.pause() : MediaPlayerManager.play(); flat: false; ToolTip.visible: hovered; ToolTip.text: qsTr("Play/Pause") }
+                        Button { contentItem: MIcon { glyph: MediaPlayerManager.state === MediaPlayerManager.Playing ? "pause" : "play_arrow"; breezeName: MediaPlayerManager.state === MediaPlayerManager.Playing ? "media-playback-pause" : "media-playback-start"; size: 24 * fontScale; color: themeHighlightedTextColor } background: Rectangle { color: themeHighlightColor; radius: height / 2 } onClicked: MediaPlayerManager.state === MediaPlayerManager.Playing ? MediaPlayerManager.pause() : MediaPlayerManager.play(); ToolTip.visible: hovered; ToolTip.text: qsTr("Play/Pause") }
                         Button { contentItem: MIcon { glyph: "skip_next"; breezeName: "media-skip-forward"; size: 22 * fontScale; color: themeTextColor } onClicked: MediaPlayerManager.next(); flat: true; ToolTip.visible: hovered; ToolTip.text: qsTr("Next") }
                         Button {
                             property int mode: QueueManager.loopMode
@@ -898,37 +904,40 @@ Kirigami.ApplicationWindow {
                     anchors.horizontalCenter: parent.horizontalCenter
                     anchors.top: unifiedProgressBar.bottom
                     anchors.bottom: parent.bottom
-                    spacing: 12
+                    spacing: 10 * controlScale
 
                     Button {
-                        contentItem: MIcon { glyph: "shuffle"; breezeName: QueueManager.shuffle ? "media-playlist-shuffle" : "media-playlist-normal"; size: 26 * fontScale; color: QueueManager.shuffle ? themeHighlightColor : themeTextColor }
+                        contentItem: MIcon { glyph: "shuffle"; breezeName: QueueManager.shuffle ? "media-playlist-shuffle" : "media-playlist-normal"; size: 26 * controlScale * fontScale; color: QueueManager.shuffle ? themeHighlightColor : themeTextColor }
                         flat: true
                         onClicked: QueueManager.setShuffle(!QueueManager.shuffle)
                         ToolTip.visible: hovered
                         ToolTip.text: QueueManager.shuffle ? qsTr("Disable shuffle") : qsTr("Enable shuffle")
                     }
                     Button {
-                        contentItem: MIcon { glyph: "skip_previous"; breezeName: "media-skip-backward"; size: 32 * fontScale; color: themeTextColor }
+                        contentItem: MIcon { glyph: "skip_previous"; breezeName: "media-skip-backward"; size: 32 * controlScale * fontScale; color: themeTextColor }
+                        flat: true
                         onClicked: MediaPlayerManager.previous()
                         ToolTip.visible: hovered
                         ToolTip.text: qsTr("Previous")
                     }
                     Button {
-                        contentItem: MIcon { glyph: MediaPlayerManager.state === MediaPlayerManager.Playing ? "pause" : "play_arrow"; breezeName: MediaPlayerManager.state === MediaPlayerManager.Playing ? "media-playback-pause" : "media-playback-start"; size: 48 * fontScale; color: themeTextColor }
+                        contentItem: MIcon { glyph: MediaPlayerManager.state === MediaPlayerManager.Playing ? "pause" : "play_arrow"; breezeName: MediaPlayerManager.state === MediaPlayerManager.Playing ? "media-playback-pause" : "media-playback-start"; size: 48 * controlScale * fontScale; color: themeHighlightedTextColor }
+                        background: Rectangle { color: themeHighlightColor; radius: height / 2 }
                         onClicked: MediaPlayerManager.state === MediaPlayerManager.Playing
                                    ? MediaPlayerManager.pause() : MediaPlayerManager.play()
                         ToolTip.visible: hovered
                         ToolTip.text: qsTr("Play/Pause")
                     }
                     Button {
-                        contentItem: MIcon { glyph: "skip_next"; breezeName: "media-skip-forward"; size: 32 * fontScale; color: themeTextColor }
+                        contentItem: MIcon { glyph: "skip_next"; breezeName: "media-skip-forward"; size: 32 * controlScale * fontScale; color: themeTextColor }
+                        flat: true
                         onClicked: MediaPlayerManager.next()
                         ToolTip.visible: hovered
                         ToolTip.text: qsTr("Next")
                     }
                     Button {
                         property int mode: QueueManager.loopMode
-                        contentItem: MIcon { glyph: mode === 2 ? "repeat_one" : "repeat"; breezeName: mode === 2 ? "media-playlist-repeat-song" : "media-playlist-repeat"; size: 26 * fontScale; color: mode === 0 ? themeTextColor : themeHighlightColor }
+                        contentItem: MIcon { glyph: mode === 2 ? "repeat_one" : "repeat"; breezeName: mode === 2 ? "media-playlist-repeat-song" : "media-playlist-repeat"; size: 26 * controlScale * fontScale; color: mode === 0 ? themeTextColor : themeHighlightColor }
                         opacity: mode === 0 ? 0.6 : 1
                         flat: true
                         onClicked: {
