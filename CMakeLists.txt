@@ -301,6 +301,8 @@ qt_add_qml_module(quester
         qml/SettingsListenBrainzSection.qml
         qml/SettingsLastfmSection.qml
         qml/SettingsVisualizerSection.qml
+        qml/SettingsShuffleSection.qml
+        qml/SettingsQueueSection.qml
     RESOURCE_PREFIX qml
 )
 
