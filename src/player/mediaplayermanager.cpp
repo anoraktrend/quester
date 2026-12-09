@@ -1,4 +1,5 @@
 #include "mediaplayermanager.h"
+#include "mediaservice.h"
 #include <QMediaPlayer>
 #include <QAudioOutput>
 #include <QMediaMetaData>
@@ -7,6 +8,7 @@
 MediaPlayerManager::MediaPlayerManager(QObject *parent)
     : QObject(parent)
 {
+    questerMediaServiceSetTarget(this); // Android media buttons -> this player
     m_player = new QMediaPlayer(this);
     m_audioOutput = new QAudioOutput(this);
     m_player->setAudioOutput(m_audioOutput);
@@ -193,6 +195,7 @@ void MediaPlayerManager::setMetadata(const QVariantMap &metadata)
         return;
     m_currentMetadata = metadata;
     emit currentMetadataChanged();
+    notifyMediaService(); // keep the Android foreground-service notification in sync
 }
 
 void MediaPlayerManager::updateState(QMediaPlayer::PlaybackState state)
@@ -209,6 +212,20 @@ void MediaPlayerManager::updateState(QMediaPlayer::PlaybackState state)
         break;
     }
     emit stateChanged();
+    notifyMediaService();
+}
+
+void MediaPlayerManager::notifyMediaService()
+{
+    // Android only; no-op elsewhere. Foreground service keeps background
+    // playback alive and shows lock-screen/notification controls.
+    if (m_state == PlaybackState::Stopped) {
+        questerMediaServiceStop();
+        return;
+    }
+    questerMediaServiceUpdate(m_state == PlaybackState::Playing,
+                              m_currentMetadata.value(QStringLiteral("title")).toString(),
+                              m_currentMetadata.value(QStringLiteral("artist")).toString());
 }
 
 void MediaPlayerManager::updatePosition(qint64 position)

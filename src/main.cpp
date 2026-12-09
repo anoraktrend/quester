@@ -22,6 +22,7 @@
 #include "models/qplaylistmodel.h"
 #include <QFileInfo>
 #include <QApplication>
+#include <QFontDatabase>
 #include <QIcon>
 #include <QQmlApplicationEngine>
 #include <array>
@@ -323,10 +324,20 @@ auto main(int argc, char *argv[]) -> int
     // libvpx and cannot load; use the native AVFoundation backend instead
     qputenv("QT_MEDIA_BACKEND", "darwin");
 #endif
+#ifdef Q_OS_ANDROID
+    // Breeze icons + the Material Symbols font ship inside the APK; make the
+    // assets/ prefix visible to QIcon/QStandardPaths before QApplication.
+    qputenv("XDG_DATA_DIRS", QByteArray("assets:/") + qgetenv("XDG_DATA_DIRS"));
+#endif
     QApplication app(argc, argv);
     app.setOrganizationName(QStringLiteral("Quester"));
     app.setOrganizationDomain(QStringLiteral("helltop.net"));
     app.setApplicationName(QStringLiteral("Quester"));
+
+#ifdef Q_OS_ANDROID
+    // Icon theme: Breeze, packed into the APK assets (android/assets/icons).
+    QIcon::setThemeName(QStringLiteral("breeze"));
+#endif
 
     // Setup Logging
     QString cacheDir = QStandardPaths::writableLocation(QStandardPaths::CacheLocation);
@@ -665,6 +676,24 @@ auto main(int argc, char *argv[]) -> int
 
     // Settings
     engine.rootContext()->setContextProperty(QStringLiteral("settings"), &settingsWrapper);
+
+    // Material Symbols font family for QML glyph icons (empty off Android,
+    // where the font is not bundled — those builds use the icon theme).
+    QString materialSymbolsFamily;
+#ifdef Q_OS_ANDROID
+    const int fontId = QFontDatabase::addApplicationFont(
+        QStringLiteral("assets:/fonts/MaterialSymbolsOutlined.ttf"));
+    if (fontId >= 0) {
+        const QStringList families = QFontDatabase::applicationFontFamilies(fontId);
+        if (!families.isEmpty())
+            materialSymbolsFamily = families.first();
+        else
+            qWarning("quester: Material Symbols font loaded but has no family");
+    } else {
+        qWarning("quester: failed to load assets:/fonts/MaterialSymbolsOutlined.ttf");
+    }
+#endif
+    engine.rootContext()->setContextProperty(QStringLiteral("materialSymbolsFamily"), materialSymbolsFamily);
 
     // Model context properties (aliased for QML compatibility)
     // Default music directory

@@ -95,6 +95,7 @@ private:
     void updateState(QMediaPlayer::PlaybackState state);
     void updatePosition(qint64 position);
     void updateDuration(qint64 duration);
+    void notifyMediaService();
     void handleError(QMediaPlayer::Error error, const QString &errorString);
     void handleMediaStatusChanged(QMediaPlayer::MediaStatus status);
 };

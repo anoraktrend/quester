@@ -198,7 +198,15 @@ add_library(QuesterPlayer SHARED
     src/player/gistaudioanalyzer.h
     src/player/playlistmanager.cpp
     src/player/audiooutputselector.cpp
+    src/player/mediaservice.h
 )
+
+# Foreground media-playback service glue: JNI on Android, stub elsewhere.
+if(ANDROID)
+    target_sources(QuesterPlayer PRIVATE src/player/mediaservice_android.cpp)
+else()
+    target_sources(QuesterPlayer PRIVATE src/player/mediaservice_stub.cpp)
+endif()
 
 target_link_libraries(QuesterPlayer PRIVATE
     Qt6::Core
@@ -267,6 +275,17 @@ qt_add_executable(quester
 # Android, a stub everywhere else.
 if(ANDROID)
     target_sources(quester PRIVATE src/theming/systemtheme_android.cpp)
+    # Breeze icon theme + Material Symbols font ship as APK assets under
+    # android/assets (androiddeployqt copies package-source assets/ into the
+    # APK). The breeze tree is extracted from the committed tarball so the
+    # repo stays small (see android/extract-assets.sh; android/assets/icons
+    # is gitignored).
+    execute_process(COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/android/extract-assets.sh"
+        "${CMAKE_CURRENT_SOURCE_DIR}/android"
+        RESULT_VARIABLE extract_assets_result)
+    if(NOT extract_assets_result EQUAL 0)
+        message(WARNING "android/extract-assets.sh failed (${extract_assets_result}) — breeze icons may be missing from the APK")
+    endif()
 else()
     target_sources(quester PRIVATE src/theming/systemtheme_stub.cpp)
 endif()
@@ -307,6 +326,7 @@ qt_add_qml_module(quester
     VERSION 1.0
     QML_FILES
         qml/main.qml
+        qml/MIcon.qml
         qml/VisualizerView.qml
         qml/WrappedView.qml
         qml/SettingsView.qml

@@ -6,3 +6,6 @@ AI_DEVELOPER_GUIDE.md
 .obsidian/
 .cache
 temp/
+
+# Breeze icons extracted from android/breeze-icons-*.tar.xz at configure time (Android APK assets)
+android/assets/icons/
