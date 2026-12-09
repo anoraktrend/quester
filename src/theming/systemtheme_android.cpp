@@ -42,13 +42,12 @@ QColor colorFromJniObject(const QJniObject &colorObj)
 {
     if (!colorObj.isValid())
         return {};
-    // android.graphics.Color instance methods (API 26+).
-    const jint r = colorObj.callMethod<jint>("red", "()I");
-    const jint g = colorObj.callMethod<jint>("green", "()I");
-    const jint b = colorObj.callMethod<jint>("blue", "()I");
-    const jint a = colorObj.callMethod<jint>("alpha", "()I");
-    clearException("Color component");
-    return QColor(r, g, b, a);
+    // android.graphics.Color.red()/green()/... instance methods do NOT exist
+    // on all runtimes (NoSuchMethodError on the Samsung A32 / API 33), but
+    // the instance method toArgb() does — extract the packed int from that.
+    const jint argb = colorObj.callMethod<jint>("toArgb", "()I");
+    clearException("Color.toArgb");
+    return QColor::fromRgba(static_cast<QRgb>(argb));
 }
 
 } // namespace
