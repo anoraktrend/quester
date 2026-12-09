@@ -359,6 +359,27 @@ Kirigami.ApplicationWindow {
         visualizerSettings: visualizerView.settings
     }
 
+    function openSettings() {
+        if (Qt.platform.os === "android") {
+            if (pageStack.depth === 1)
+                pageStack.push(settingsPageComponent)
+        } else {
+            settingsWindow.show()
+        }
+    }
+
+    Component {
+        id: settingsPageComponent
+        SettingsPage { visualizerSettings: visualizerView.settings }
+    }
+
+    onClosing: function(close) {
+        if (Qt.platform.os === "android" && pageStack.depth > 1) {
+            close.accepted = false
+            pageStack.pop()
+        }
+    }
+
     Popup {
         id: libraryAudioScanOverlay
         parent: Overlay.overlay
@@ -570,7 +591,7 @@ Kirigami.ApplicationWindow {
             Kirigami.Action { icon.name: "document-open-folder"; text: qsTr("Library"); onTriggered: coverFlow.state = "libraryView" },
             Kirigami.Action { icon.name: "media-optical-audio"; text: qsTr("Album Roulette"); onTriggered: spinAlbumRoulette() },
             Kirigami.Action { icon.name: "view-statistics"; text: qsTr("Wrapped"); onTriggered: coverFlow.state = "wrappedView" },
-            Kirigami.Action { icon.name: "configure"; text: qsTr("Settings"); onTriggered: settingsWindow.show() }
+            Kirigami.Action { icon.name: "configure"; text: qsTr("Settings"); onTriggered: window.openSettings() }
         ]
     }
 
