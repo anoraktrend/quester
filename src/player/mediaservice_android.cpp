@@ -10,6 +10,7 @@
 #include <QJniObject>
 #include <QMetaObject>
 #include <QObject>
+#include <QVariant>
 
 namespace {
 
