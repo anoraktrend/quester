@@ -356,7 +356,7 @@ Kirigami.ApplicationWindow {
     // === SETTINGS WINDOW ===
     SettingsWindow {
         id: settingsWindow
-        transitionSettings: visualizerView.settings
+        visualizerSettings: visualizerView.settings
     }
 
     Popup {

@@ -11,7 +11,7 @@ Window {
     id: settingsWindow
     property int defaultTab: 0
     property string lastSyncError: ""
-    property var transitionSettings: null
+    property var visualizerSettings: null
 
     // Store initial values for cancel functionality
     property var initialValues: ({})
@@ -41,10 +41,10 @@ Window {
             "visualizerBarGap": visualizerView.settings.visualizerBarGap,
             "visualizerBarOpacity": visualizerView.settings.visualizerBarOpacity,
             "visualizerGradient": visualizerView.settings.visualizerGradient,
-            "debugInstantQueueVisualizerTransition": transitionSettings
-                                                         ? transitionSettings.debugInstantQueueVisualizerTransition : false,
-            "debugQueueVisualizerDurationFactor": transitionSettings
-                                                      ? transitionSettings.debugQueueVisualizerDurationFactor : 1.0,
+            "debugInstantQueueVisualizerTransition": visualizerSettings
+                                                         ? visualizerSettings.debugInstantQueueVisualizerTransition : false,
+            "debugQueueVisualizerDurationFactor": visualizerSettings
+                                                      ? visualizerSettings.debugQueueVisualizerDurationFactor : 1.0,
         };
     }
 
@@ -62,10 +62,10 @@ Window {
         visualizerView.settings.visualizerBarGap = initialValues.visualizerBarGap;
         visualizerView.settings.visualizerBarOpacity = initialValues.visualizerBarOpacity;
         visualizerView.settings.visualizerGradient = initialValues.visualizerGradient;
-        if (transitionSettings) {
-            transitionSettings.debugInstantQueueVisualizerTransition =
+        if (visualizerSettings) {
+            visualizerSettings.debugInstantQueueVisualizerTransition =
                 initialValues.debugInstantQueueVisualizerTransition;
-            transitionSettings.debugQueueVisualizerDurationFactor =
+            visualizerSettings.debugQueueVisualizerDurationFactor =
                 initialValues.debugQueueVisualizerDurationFactor;
         }
         // (projectM settings removed)
@@ -145,126 +145,10 @@ Window {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 clip: true
-                Kirigami.FormLayout {
+
+                SettingsVisualizerSection {
                     width: parent.width
-
-                    Kirigami.Heading {
-                        level: 4
-                        text: qsTr("Visualizer Settings")
-                    }
-
-                    Label {
-                        text: qsTr("Color Preset:")
-                    }
-
-                    ComboBox {
-                        model: AudioVisualizer.presetNames
-                        currentIndex: model.indexOf(AudioVisualizer.currentPreset)
-                        onActivated: AudioVisualizer.currentPreset = currentText
-                    }
-
-                    Label {
-                        text: qsTr("Appearance:")
-                    }
-
-                    ComboBox {
-                        model: [qsTr("Bottom Up"), qsTr("Top Down"), qsTr("Centered")]
-                        currentIndex: visualizerView.settings.visualizerMode
-                        onActivated: visualizerView.settings.visualizerMode = currentIndex
-                    }
-
-                    Label {
-                        text: qsTr("Style:")
-                    }
-
-                    ComboBox {
-                        model: [qsTr("Bars"), qsTr("Wave Circle")]
-                        currentIndex: visualizerView.settings.visualizerStyle
-                        onActivated: visualizerView.settings.visualizerStyle = currentIndex
-                    }
-
-                    Label {
-                        text: qsTr("Bar Size:")
-                    }
-
-                    SpinBox {
-                        from: 1
-                        to: 100
-                        value: visualizerView.settings.visualizerBarSize
-                        onValueChanged: visualizerView.settings.visualizerBarSize = value
-                    }
-
-                    Label {
-                        text: qsTr("Bar Gap:")
-                    }
-
-                    SpinBox {
-                        from: 0
-                        to: 50
-                        value: visualizerView.settings.visualizerBarGap
-                        onValueChanged: visualizerView.settings.visualizerBarGap = value
-                    }
-
-                    Label {
-                        text: qsTr("Bar Opacity:")
-                    }
-
-                    Slider {
-                        from: 0.1
-                        to: 1
-                        value: visualizerView.settings.visualizerBarOpacity
-                        onValueChanged: visualizerView.settings.visualizerBarOpacity = value
-                    }
-
-                    Kirigami.Separator {
-                        Layout.fillWidth: true
-                        visible: debugBuild
-                    }
-
-                    Kirigami.Heading {
-                        level: 4
-                        text: qsTr("Debug Animation Overrides")
-                        visible: debugBuild
-                    }
-
-                    CheckBox {
-                        Kirigami.FormData.label: qsTr("Queue / visualizer:")
-                        text: qsTr("Switch instantly")
-                        checked: transitionSettings
-                                 ? transitionSettings.debugInstantQueueVisualizerTransition : false
-                        visible: debugBuild
-                        onToggled: {
-                            if (transitionSettings)
-                                transitionSettings.debugInstantQueueVisualizerTransition = checked
-                        }
-                    }
-
-                    Label {
-                        text: qsTr("Local duration scale:")
-                        visible: debugBuild
-                    }
-
-                    Slider {
-                        from: 0.25
-                        to: 3.0
-                        stepSize: 0.25
-                        snapMode: Slider.SnapAlways
-                        value: transitionSettings
-                               ? transitionSettings.debugQueueVisualizerDurationFactor : 1.0
-                        visible: debugBuild
-                        onMoved: {
-                            if (transitionSettings)
-                                transitionSettings.debugQueueVisualizerDurationFactor = value
-                        }
-                    }
-
-                    Label {
-                        Layout.fillWidth: true
-                        wrapMode: Text.Wrap
-                        text: qsTr("Scales only this transition after the KDE animation speed is applied.")
-                        visible: debugBuild
-                    }
-
+                    visualizerSettings: settingsWindow.visualizerSettings
                 }
             }
 
