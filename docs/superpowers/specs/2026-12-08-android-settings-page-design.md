@@ -1,12 +1,12 @@
-# Android Settings Page (mobile-native) — Design
+# Settings as a View State — Design
 
-**Date:** 2026-12-08
-**Status:** Proposed
-**Scope:** Settings on Android, plus a mechanical desktop refactor to share the same sections
+**Date:** 2026-12-08 (revised 2026-12-08, superseding the page/window variants)
+**Status:** Approved
+**Scope:** Settings on Android and desktop, shared sections
 
 ## Problem
 
-Settings is a top-level `Window` (`qml/SettingsWindow.qml`). Android's Qt QPA
+Settings was a top-level `Window` (`qml/SettingsWindow.qml`). Android's Qt QPA
 supports a single GL surface; showing a second top-level window aborts the
 process:
 
@@ -16,35 +16,37 @@ F quester: FATAL: Failed to acquire deadlock protector for
 ```
 
 Reproduced twice on the Samsung test device by tapping **Settings** in the
-drawer. The app dies instantly, so Settings is unreachable on the only mobile
-target we ship. This is not fixable in place: a second `QQuickWindow` must not
-be shown on Android at all.
+drawer. A second `QQuickWindow` must not be shown on Android at all. A pushed
+`pageStack` page was tried next and rejected in review: it renders outside the
+app's view model (on desktop it appears as a second column beside the library).
 
 ## Goal
 
-- Settings reachable on Android as an in-app, scrollable, phone-native page.
+- Settings is a first-class view in the app's existing `coverFlow` state
+  machine, on both platforms, exactly like `albumDetailView`.
 - Every existing setting and action preserved (library, scrobbling, visualizer,
   shuffle, queue, Jellyfin).
-- Desktop keeps today's floating settings window with tabs; behavior unchanged.
-- One source of truth for the settings controls on both platforms.
+- One source of truth for the settings controls and one presentation on both
+  platforms.
 
 ## Non-goals
 
-- Redesigning the desktop settings experience.
-- Responsive layout of the main library UI (its desktop-width clipping is a
-  separate issue; the settings page is built full-width from the start).
+- Keeping desktop's tabbed floating window or `Cancel/Apply/OK`. All settings
+  already apply immediately; there is nothing to defer or restore.
+- Responsive layout of the main library UI (separate issue).
 - Any Jellyfin behavior change.
 
 ## Decision
 
-### Mobile page (Android)
+### `SettingsView` (in-window overlay)
 
-New `qml/SettingsPage.qml`:
+New `qml/SettingsView.qml`, modelled on `albumDetailView`:
 
-- Root: `Kirigami.ScrollablePage` titled **Settings**. The back arrow comes from
-  the surrounding `pageStack`; no custom header.
-- Content: a vertical `ColumnLayout` of `Kirigami.Card`s, spacing
-  `Kirigami.Units.largeSpacing`, full-width cards.
+- Root `Item`; host anchors it to fill `coverFlow` with `z: 2`.
+- Header row: **Back** button (`go-previous`) and a level-2 heading
+  **Settings**; Back emits `closed()`, host returns to `libraryView`.
+- `ScrollView` containing a centered `ColumnLayout` (max width 700 px) of one
+  `Kirigami.Card` per section, spacing `Kirigami.Units.largeSpacing`.
 - One card per section, each with a `Kirigami.Heading` (level 3) and the shared
   section component:
 
@@ -63,99 +65,90 @@ New `qml/SettingsPage.qml`:
 
 `Kirigami.Card` (already used by `WrappedView.qml`) provides the card look;
 `FormCard` from kirigami-addons is not deployed and is not added.
+`SettingsView` exposes `property var visualizerSettings` for the visualizer
+debug overrides.
 
-`SettingsPage` takes `property var transitionSettings` for the visualizer debug
-overrides.
+### Shared sections
 
-### Sharing with desktop
-
-Extract each section into a flat QML component under `qml/`:
+Each section is a flat QML component under `qml/`, root `Kirigami.FormLayout`,
+no heading; the host supplies headings:
 
 - `SettingsLibrarySection.qml`
 - `SettingsListenBrainzSection.qml`
 - `SettingsLastfmSection.qml`
-- `SettingsVisualizerSection.qml` (property `transitionSettings`)
+- `SettingsVisualizerSection.qml` (property `visualizerSettings`)
 - `SettingsShuffleSection.qml`
 - `SettingsQueueSection.qml`
 - `SettingsJellyfinSection.qml`
 
-Each root is a `Kirigami.FormLayout`; the section heading is supplied by the
-host (card heading on mobile, tab content on desktop). Scrobbling status
-properties move into their components; `SettingsWindow`'s root properties
-`lastfmAuthToken`, `lastfmAuthStatus`, `listenBrainzStatus`, and
-`lastSyncError` are removed.
-
-`SettingsWindow.qml` keeps its 4 tabs and `Cancel/Apply/OK` footer, but each tab
-hosts the shared components inside a `ScrollView` (General joins the others in
-being scrollable, fixing its existing clipping risk in the 500×500 window).
-`storeInitialValues()` / `restoreInitialValues()` stay as-is; the Cancel
-semantics are unchanged on desktop.
-
-On mobile there is no Cancel/Apply/OK: every control already writes through
-immediately, so a settings page without a footer is equivalent to pressing OK.
-Leaving the page keeps the changes; there is nothing to restore.
+Status properties (`lastfmAuthToken`, `lastfmAuthStatus`, `listenBrainzStatus`,
+`lastSyncError`) live in their components.
 
 ### Host integration (`qml/main.qml`)
 
-- Declare an inline component so `visualizerView.settings` is passed
-  explicitly (the page must not rely on cross-file id scoping):
+- Overlay inside `coverFlow`, next to the other state views:
 
   ```qml
-  Component {
-      id: settingsPageComponent
-      SettingsPage { transitionSettings: visualizerView.settings }
+  SettingsView {
+      id: settingsView
+      anchors.fill: parent
+      z: 2
+      visible: false
+      visualizerSettings: visualizerView.settings
+      onClosed: coverFlow.state = "libraryView"
   }
   ```
 
-- Drawer action:
+- New state (all other overlays hidden):
 
   ```qml
-  onTriggered: {
-      if (Qt.platform.os === "android") {
-          if (pageStack.depth === 1)
-              pageStack.push(settingsPageComponent)
-      } else {
-          settingsWindow.show()
-      }
+  State {
+      name: "settingsView"
+      // visualizerView, wrappedView, queueListView, playlistListView,
+      // albumDetailView -> hidden
+      PropertyChanges { target: settingsView; opacity: 1; visible: true }
   }
   ```
 
-- Android back button: add to the `Kirigami.ApplicationWindow`:
+- Drawer action: `onTriggered: coverFlow.state = "settingsView"`.
+- `--view settings` maps to the state (same mechanism as the other views).
+- Android system back:
 
   ```qml
   onClosing: function(close) {
-      if (Qt.platform.os === "android" && pageStack.depth > 1) {
+      if (Qt.platform.os === "android" && coverFlow.state === "settingsView") {
           close.accepted = false
-          pageStack.pop()
+          coverFlow.state = "libraryView"
       }
   }
   ```
 
-  Desktop behavior is untouched. The `SettingsWindow` object stays declared but
-  is never shown on Android; only `show()` creates the problematic surface.
+`SettingsWindow.qml` and the intermediate `SettingsPage.qml` are removed.
 
 ### Build registration
 
-All new QML files are added to the `QML_FILES` list of `qt_add_qml_module` in
-`CMakeLists.txt`; they are flat filenames so no subdirectory type-resolution
-questions arise.
+All QML files are added to the `QML_FILES` list of `qt_add_qml_module` in
+`CMakeLists.txt`; flat filenames avoid subdirectory type-resolution questions.
 
 ## Risks / open points
 
 - **Card + FormLayout sizing on narrow screens** — build full-width fields and
   verify on-device; fall back to heading+separator groups if a card misbehaves.
-- **`pageStack` context** — pushing a component created in `main.qml` keeps the
-  explicit `transitionSettings` binding; no reliance on implicit id lookup.
-- **Double push** — guarded by `pageStack.depth === 1`.
-- **Desktop regression** — sections are moved without changing bindings;
-  verify each tab and Cancel restore on desktop before shipping.
+- **Cover flow interactions** — the overlay covers the library (`z: 2`) but the
+  footer transport controls stay visible below it; confirm nothing behind the
+  cards receives input on device.
+- **Visualizer object** — passed explicitly; the section never looks up
+  `visualizerView` by id.
+- **Desktop regression** — the tabbed window is gone; confirm the card view is
+  comfortable with a mouse and that every control still writes through.
 
 ## Verification
 
-1. Desktop: build, open Settings, check all four tabs render and scroll;
-   change a visualizer/shuffle value, Cancel restores it, OK keeps it.
-2. Android: build/sign/install, open drawer → Settings; page opens with cards,
-   no `FATAL` and no `eglSurface` deadlock message in logcat; scroll to the
-   Jellyfin card; header back arrow returns to the library; Android system back
-   pops the page instead of exiting.
-3. Confirm no path on Android calls `settingsWindow.show()`.
+1. Desktop: build; open Settings from the drawer; cards render and scroll.
+   Change a visualizer/shuffle value and confirm it takes effect (no Cancel).
+   `--view settings` opens the state directly.
+2. Android: build/sign/install, open drawer → Settings; the view covers the
+   window with cards, no `FATAL` and no `eglSurface` deadlock message in
+   logcat; scroll to the Jellyfin card; Back header and system back return to
+   the library without exiting.
+3. Confirm no code path creates a second top-level window on Android.

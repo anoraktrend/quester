@@ -346,140 +346,33 @@ git commit -m "refactor(settings): extract Jellyfin tab section"
 
 ---
 
-### Task 5: `SettingsPage` (mobile card layout)
+### Task 5: Settings as a coverFlow state (revised design)
+
+> Supersedes the pageStack Tasks 5–6. The user rejected the pushed page: it
+> renders outside the app's view model (second column on desktop, invisible on
+> Android). Settings now follows the `albumDetailView` pattern.
 
 **Files:**
-- Create: `qml/SettingsPage.qml`
+- Create: `qml/SettingsView.qml`
+- Modify: `qml/main.qml` (coverFlow overlay + `settingsView` state, drawer action, `onClosing`, `startView` mapping)
 - Modify: `CMakeLists.txt` (`QML_FILES`)
+- Delete: `qml/SettingsWindow.qml`, `qml/SettingsPage.qml`
+- Modify: `src/main.cpp` (`--view` documented values)
 
 **Interfaces:**
-- Consumes: all `Settings*Section` types from Tasks 1–4; `Kirigami.Units`, `Kirigami.Card`.
-- Produces: QML type `SettingsPage` (root `Kirigami.ScrollablePage`) with `property var visualizerSettings: null`.
+- Consumes: all `Settings*Section` types, `visualizerView.settings`.
+- Produces: `SettingsView` (root `Item`, `property var visualizerSettings`, signal `closed()`); `coverFlow.state === "settingsView"`; `--view settings`.
 
-- [ ] **Step 1: Create `SettingsPage.qml`**
-
-```qml
-import QtQuick
-import QtQuick.Controls
-import QtQuick.Layouts
-import org.kde.kirigami as Kirigami
-
-Kirigami.ScrollablePage {
-    id: root
-
-    title: qsTr("Settings")
-    property var visualizerSettings: null
-
-    Item {
-        width: parent.width
-        height: content.implicitHeight + 2 * Kirigami.Units.largeSpacing
-
-        ColumnLayout {
-            id: content
-            anchors.left: parent.left
-            anchors.right: parent.right
-            anchors.top: parent.top
-            anchors.margins: Kirigami.Units.largeSpacing
-            spacing: Kirigami.Units.largeSpacing
-        }
-    }
-}
-```
-
-Add one `Kirigami.Card` per section inside `content`, in this order, each `Layout.fillWidth: true` with `contentItem: ColumnLayout` containing a `Kirigami.Heading { level: 3 }` and the section:
-
-| Card title | Section |
-|---|---|
-| Library | `SettingsLibrarySection` |
-| ListenBrainz | `SettingsListenBrainzSection` |
-| Last.fm | `SettingsLastfmSection` |
-| Visualizer | `SettingsVisualizerSection { visualizerSettings: root.visualizerSettings }` |
-| Shuffle | `SettingsShuffleSection` |
-| Queue | `SettingsQueueSection` |
-| Jellyfin | `SettingsJellyfinSection` |
-
-Each section gets `Layout.fillWidth: true`. Follow the `Kirigami.Card` usage already proven in `qml/WrappedView.qml` (plain `contentItem`, no header API).
-
-- [ ] **Step 2: Register in CMake**
-
-Add `qml/SettingsPage.qml` to `QML_FILES`.
-
-- [ ] **Step 3: Build + smoke**
-
-Repeat Task 1 Steps 6–7. `main.qml` does not reference `SettingsPage` yet, so this only proves the file compiles and the module registers it.
-
-- [ ] **Step 4: Commit**
-
-```bash
-git add qml/SettingsPage.qml CMakeLists.txt
-git commit -m "feat(settings): add mobile card-based settings page"
-```
+- [x] **Step 1: Create `SettingsView.qml`** — header (Back + "Settings" heading), ScrollView with the seven cards, `closed()` on Back.
+- [x] **Step 2: Wire the state machine** — overlay `SettingsView { id: settingsView; anchors.fill: parent; z: 2; visible: false; visualizerSettings: visualizerView.settings; onClosed: coverFlow.state = "libraryView" }`; add `settingsView` state hiding all other overlays; drawer action sets the state; `startView === "settings"` mapping.
+- [x] **Step 3: Android back** — `onClosing`: if `Qt.platform.os === "android" && coverFlow.state === "settingsView"` then `close.accepted = false; coverFlow.state = "libraryView"`.
+- [x] **Step 4: Delete the window/page** — remove `SettingsWindow.qml`, `SettingsPage.qml`, `openSettings()`, `settingsPageComponent`, and the `SettingsWindow` instance; update `QML_FILES`.
+- [x] **Step 5: Build + offscreen smoke** — `cmake --build build -j$(nproc)`; run the binary copy with `--view settings` offscreen; expect exit 124, no QML errors, DB init line present. (A copy is needed when a desktop instance is running: `cp build/bin/quester /tmp/opencode/quester-smoke`.)
+- [x] **Step 6: Commit** — `refactor(settings): make Settings a coverFlow state`.
 
 ---
 
-### Task 6: Android entry point and back handling
-
-**Files:**
-- Modify: `qml/main.qml` (drawer action around line 573, window root, `SettingsWindow` instance)
-
-**Interfaces:**
-- Consumes: `SettingsPage` from Task 5; existing `settingsWindow`, `pageStack`, `visualizerView.settings`.
-- Produces: `window.openSettings()`, `settingsPageComponent`, and Android back-pop behavior.
-
-- [ ] **Step 1: Add the shared open function, component, and back handler**
-
-At the root of the `Kirigami.ApplicationWindow` in `main.qml`:
-
-```qml
-    function openSettings() {
-        if (Qt.platform.os === "android") {
-            if (pageStack.depth === 1)
-                pageStack.push(settingsPageComponent)
-        } else {
-            settingsWindow.show()
-        }
-    }
-
-    Component {
-        id: settingsPageComponent
-        SettingsPage { visualizerSettings: visualizerView.settings }
-    }
-
-    onClosing: function(close) {
-        if (Qt.platform.os === "android" && pageStack.depth > 1) {
-            close.accepted = false
-            pageStack.pop()
-        }
-    }
-```
-
-- [ ] **Step 2: Route the drawer action through it**
-
-Change the Settings drawer action to:
-
-```qml
-            Kirigami.Action { icon.name: "configure"; text: qsTr("Settings"); onTriggered: window.openSettings() }
-```
-
-- [ ] **Step 3: Verify no Android path shows the window**
-
-Run: `grep -n "settingsWindow.show" qml/main.qml`
-Expected: exactly one occurrence, inside the `else` branch of `openSettings()`.
-
-- [ ] **Step 4: Build + smoke**
-
-Repeat Task 1 Steps 6–7. The hidden `SettingsWindow` still instantiates (`visualizerSettings` binding), so the desktop path stays covered; the `Component` holding `SettingsPage` must also resolve its type.
-
-- [ ] **Step 5: Commit**
-
-```bash
-git add qml/main.qml
-git commit -m "feat(android): open Settings as an in-app page"
-```
-
----
-
-### Task 7: Android build and on-device verification
+### Task 6: Android build and on-device verification
 
 **Files:** none expected; fix and commit any issues found.
 
@@ -496,8 +389,6 @@ docker run --rm \
   '
 ```
 
-Expected: exit 0, APK regenerated at `.../android-build/build/outputs/apk/release/android-build-release-unsigned.apk`.
-
 - [ ] **Step 2: Sign and install**
 
 ```bash
@@ -509,22 +400,24 @@ cd ~/craft-kde-android/tmp
 /opt/android-sdk/platform-tools/adb install -r quester-v1.0.0-android-arm64.apk
 ```
 
-- [ ] **Step 3: Launch and open Settings**
+- [ ] **Step 3: Launch and open Settings from the drawer**
 
 ```bash
 ADB=/opt/android-sdk/platform-tools/adb
+$ADB shell am force-stop org.qtproject.example.quester
 $ADB logcat -c
 $ADB shell am start -n org.qtproject.example.quester/org.qtproject.qt.android.bindings.QtActivity
 sleep 10
-$ADB shell input tap 40 115      # open drawer
+$ADB shell input tap 24 120     # hamburger
 sleep 1
-$ADB shell input tap 150 660     # tap Settings
+$ADB shell input tap 105 614    # Settings row
 sleep 3
-$ADB exec-out screencap -p > /tmp/opencode/android-settings-page.png
+$ADB exec-out screencap -p > /tmp/opencode/android-settings-view.png
 $ADB shell pidof org.qtproject.example.quester
 ```
 
-Expected: process still alive; screenshot shows a **Settings** header with card sections (Library, ListenBrainz, …).
+Expected: process alive; screenshot shows the **Settings** heading with cards
+over the window; no library column beside it.
 
 - [ ] **Step 4: Check logcat for the old failure**
 
@@ -534,18 +427,17 @@ $ADB logcat -d -s quester:V | grep -aE "FATAL|eglSurface|main\(\) returned"
 
 Expected: no matches.
 
-- [ ] **Step 5: Verify back navigation and repeat-open**
+- [ ] **Step 5: Back navigation**
 
 ```bash
-$ADB shell input keyevent 4     # system back
+$ADB shell input keyevent 4
 sleep 2
-$ADB exec-out screencap -p > /tmp/opencode/android-back-to-library.png
 $ADB shell pidof org.qtproject.example.quester
 ```
 
-Expected: library view visible, app alive. Then open the drawer and Settings again; one page opens, no crash, and back returns again.
+Expected: library visible, app alive. Reopen Settings and repeat.
 
-- [ ] **Step 6: Scroll and inspect the Jellyfin card**
+- [ ] **Step 6: Scroll to Jellyfin**
 
 ```bash
 $ADB shell input swipe 360 1200 360 400 300
@@ -553,25 +445,14 @@ sleep 1
 $ADB exec-out screencap -p > /tmp/opencode/android-settings-jellyfin.png
 ```
 
-Expected: card list scrolled; Jellyfin fields/buttons visible and tappable.
+- [ ] **Step 7: Desktop manual check (user-assisted)** — open Settings from the
+  drawer; confirm cards render, scroll, and controls take effect.
 
-- [ ] **Step 7: Desktop manual check (user-assisted)**
-
-Run `./build/bin/quester` (the user's already-running instance can be used for this) and open Settings from the drawer. Confirm all four tabs render, scroll, and Cancel restores a changed Visualizer preset and shuffle algorithm. This validates the desktop refactor; record any regression and fix it before closing the task.
-
-- [ ] **Step 8: Commit any fixes**
-
-If Steps 3–7 required changes:
-
-```bash
-git add -A
-git commit -m "fix(android): <what the on-device run exposed>"
-```
+- [ ] **Step 8: Commit any fixes.**
 
 ---
 
-## Self-Review
+## Self-Review (revised)
 
-- Spec coverage: crash-safe page (Tasks 5–6), seven cards (Task 5), shared sections (Tasks 1–4), desktop unchanged behavior (Tasks 1–4), back handling (Task 6), device proof (Task 7).
-- Review Focus tests: back (Task 6 Step 1, Task 7 Step 5), double-open (Task 6 depth guard, Task 7 Step 5), no Android window (Task 6 Step 3, Task 7 Step 4), visualizer object (Task 2 Step 1 + startup smoke), desktop Cancel (Task 2 Step 2, Task 7 Step 7).
-- Types/names consistent: `Settings*Section`, `visualizerSettings`, `lastSyncError`, `openSettings`, `settingsPageComponent`.
+- Spec coverage: state-machine integration (Task 5), section sharing (Tasks 1–4), device proof (Task 6).
+- Review focus: Android back (Task 5 Step 3, Task 6 Step 5), no second window on Android, visualizer object (passed explicitly), desktop mouse use (Task 6 Step 7).
