@@ -353,30 +353,11 @@ Kirigami.ApplicationWindow {
         }
     }
 
-    // === SETTINGS WINDOW ===
-    SettingsWindow {
-        id: settingsWindow
-        visualizerSettings: visualizerView.settings
-    }
-
-    function openSettings() {
-        if (Qt.platform.os === "android") {
-            if (pageStack.depth === 1)
-                pageStack.push(settingsPageComponent)
-        } else {
-            settingsWindow.show()
-        }
-    }
-
-    Component {
-        id: settingsPageComponent
-        SettingsPage { visualizerSettings: visualizerView.settings }
-    }
-
     onClosing: function(close) {
-        if (Qt.platform.os === "android" && pageStack.depth > 1) {
+        // Android system back leaves the settings view instead of the app
+        if (Qt.platform.os === "android" && coverFlow.state === "settingsView") {
             close.accepted = false
-            pageStack.pop()
+            coverFlow.state = "libraryView"
         }
     }
 
@@ -591,7 +572,7 @@ Kirigami.ApplicationWindow {
             Kirigami.Action { icon.name: "document-open-folder"; text: qsTr("Library"); onTriggered: coverFlow.state = "libraryView" },
             Kirigami.Action { icon.name: "media-optical-audio"; text: qsTr("Album Roulette"); onTriggered: spinAlbumRoulette() },
             Kirigami.Action { icon.name: "view-statistics"; text: qsTr("Wrapped"); onTriggered: coverFlow.state = "wrappedView" },
-            Kirigami.Action { icon.name: "configure"; text: qsTr("Settings"); onTriggered: window.openSettings() }
+            Kirigami.Action { icon.name: "configure"; text: qsTr("Settings"); onTriggered: coverFlow.state = "settingsView" }
         ]
     }
 
@@ -1058,6 +1039,7 @@ Kirigami.ApplicationWindow {
                 if (startView === "queue") return "queueView"
                 if (startView === "playlists") return "playlistsView"
                 if (startView === "wrapped") return "wrappedView"
+                if (startView === "settings") return "settingsView"
                 return "libraryView"
             }
             states: [
@@ -1104,6 +1086,15 @@ Kirigami.ApplicationWindow {
                     PropertyChanges { target: queueListView; opacity: 0; visible: false }
                     PropertyChanges { target: wrappedView; visible: false }
                     PropertyChanges { target: playlistListView; opacity: 0; visible: false }
+                },
+                State {
+                    name: "settingsView"
+                    PropertyChanges { target: visualizerView; opacity: 0; visible: false }
+                    PropertyChanges { target: wrappedView; visible: false }
+                    PropertyChanges { target: queueListView; opacity: 0; visible: false }
+                    PropertyChanges { target: playlistListView; opacity: 0; visible: false }
+                    PropertyChanges { target: albumDetailView; opacity: 0; visible: false }
+                    PropertyChanges { target: settingsView; opacity: 1; visible: true }
                 }
             ]
 
@@ -2074,6 +2065,16 @@ Kirigami.ApplicationWindow {
                 anchors.fill: parent
                 z: 2
                 visible: false
+            }
+
+            // === SETTINGS VIEW ===
+            SettingsView {
+                id: settingsView
+                anchors.fill: parent
+                z: 2
+                visible: false
+                visualizerSettings: visualizerView.settings
+                onClosed: coverFlow.state = "libraryView"
             }
 
             // === ALBUM DETAIL VIEW (TRACK LIST) ===

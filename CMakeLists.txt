@@ -296,7 +296,7 @@ qt_add_qml_module(quester
         qml/main.qml
         qml/VisualizerView.qml
         qml/WrappedView.qml
-        qml/SettingsWindow.qml
+        qml/SettingsView.qml
         qml/SettingsLibrarySection.qml
         qml/SettingsListenBrainzSection.qml
         qml/SettingsLastfmSection.qml
@@ -304,7 +304,6 @@ qt_add_qml_module(quester
         qml/SettingsShuffleSection.qml
         qml/SettingsQueueSection.qml
         qml/SettingsJellyfinSection.qml
-        qml/SettingsPage.qml
     RESOURCE_PREFIX qml
 )
 

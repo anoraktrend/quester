@@ -228,7 +228,7 @@ auto main(int argc, char *argv[]) -> int
     bool startMinimized = false;
     bool startFullscreen = false;
     QString audioSource;
-    QString startView = "library";  // Possible values: library, visualizer, queue, playlists, wrapped
+    QString startView = "library";  // Possible values: library, visualizer, queue, playlists, wrapped, settings
     QString startViewMode = "artists"; // Possible values: tracks, grid, artists
 
     int newArgc = 0;
