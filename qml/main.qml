@@ -786,7 +786,7 @@ Kirigami.ApplicationWindow {
                             ToolTip.text: qsTr("Toggle shuffle")
                         }
                         Button { contentItem: MIcon { glyph: "skip_previous"; breezeName: "media-skip-backward"; size: 22 * fontScale; color: themeTextColor } onClicked: MediaPlayerManager.previous(); flat: true; ToolTip.visible: hovered; ToolTip.text: qsTr("Previous") }
-                        Button { contentItem: MIcon { glyph: MediaPlayerManager.state === MediaPlayerManager.Playing ? "pause" : "play_arrow"; breezeName: MediaPlayerManager.state === MediaPlayerManager.Playing ? "media-playback-pause" : "media-playback-start"; size: 24 * fontScale; color: themeHighlightedTextColor } background: Rectangle { color: themeHighlightColor; radius: height / 2 } onClicked: MediaPlayerManager.state === MediaPlayerManager.Playing ? MediaPlayerManager.pause() : MediaPlayerManager.play(); ToolTip.visible: hovered; ToolTip.text: qsTr("Play/Pause") }
+                        Button { contentItem: MIcon { glyph: MediaPlayerManager.state === MediaPlayerManager.Playing ? "pause" : "play_arrow"; breezeName: MediaPlayerManager.state === MediaPlayerManager.Playing ? "media-playback-pause" : "media-playback-start"; size: 24 * fontScale; color: themeHighlightedTextColor } background: Rectangle { anchors.centerIn: parent; width: Math.min(parent.width, parent.height); height: width; radius: width / 2; color: themeHighlightColor } onClicked: MediaPlayerManager.state === MediaPlayerManager.Playing ? MediaPlayerManager.pause() : MediaPlayerManager.play(); ToolTip.visible: hovered; ToolTip.text: qsTr("Play/Pause") }
                         Button { contentItem: MIcon { glyph: "skip_next"; breezeName: "media-skip-forward"; size: 22 * fontScale; color: themeTextColor } onClicked: MediaPlayerManager.next(); flat: true; ToolTip.visible: hovered; ToolTip.text: qsTr("Next") }
                         Button {
                             property int mode: QueueManager.loopMode
@@ -922,7 +922,7 @@ Kirigami.ApplicationWindow {
                     }
                     Button {
                         contentItem: MIcon { glyph: MediaPlayerManager.state === MediaPlayerManager.Playing ? "pause" : "play_arrow"; breezeName: MediaPlayerManager.state === MediaPlayerManager.Playing ? "media-playback-pause" : "media-playback-start"; size: 48 * controlScale * fontScale; color: themeHighlightedTextColor }
-                        background: Rectangle { color: themeHighlightColor; radius: height / 2 }
+                        background: Rectangle { anchors.centerIn: parent; width: Math.min(parent.width, parent.height); height: width; radius: width / 2; color: themeHighlightColor }
                         onClicked: MediaPlayerManager.state === MediaPlayerManager.Playing
                                    ? MediaPlayerManager.pause() : MediaPlayerManager.play()
                         ToolTip.visible: hovered
@@ -1209,8 +1209,8 @@ Kirigami.ApplicationWindow {
                 anchors.margins: Kirigami.Units.mediumSpacing
                 clip: true
                 visible: coverFlow.state === "libraryView" && coverFlow.viewMode === "artists"
-                cellWidth: 180
-                cellHeight: 215
+                cellWidth: Qt.platform.os === "android" ? width / 2 : 180
+                cellHeight: Qt.platform.os === "android" ? width / 2 * 215 / 180 : 215
                 model: artistModel
 
                 delegate: Item {
@@ -1289,8 +1289,9 @@ Kirigami.ApplicationWindow {
                 anchors.margins: Kirigami.Units.mediumSpacing
                 clip: true
                 visible: coverFlow.state === "libraryView" && coverFlow.viewMode === "grid"
-                cellWidth: 180
-                cellHeight: 215
+                // On a phone the grid is exactly 2 columns wide
+                cellWidth: Qt.platform.os === "android" ? width / 2 : 180
+                cellHeight: Qt.platform.os === "android" ? width / 2 * 215 / 180 : 215
                 model: albumModel
 
                 delegate: Item {
