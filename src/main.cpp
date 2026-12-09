@@ -425,9 +425,13 @@ auto main(int argc, char *argv[]) -> int
     }
 #endif
 
+#ifndef Q_OS_ANDROID
+    // org.kde.desktop comes from qqc2-desktop-style, which is not part of the
+    // Android packages; Android uses the default Qt Quick Controls style.
     if (qEnvironmentVariableIsEmpty("QT_QUICK_CONTROLS_STYLE")) {
         QQuickStyle::setStyle("org.kde.desktop");
     }
+#endif
 
     QString iconPath;
 #ifdef QT_QML_SOURCE_DIR
