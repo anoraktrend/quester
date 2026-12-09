@@ -10,9 +10,6 @@ import org.kde.kirigami as Kirigami
 Window {
     id: settingsWindow
     property int defaultTab: 0
-    property string lastfmAuthToken: ""
-    property string lastfmAuthStatus: ""
-    property string listenBrainzStatus: ""
     property string lastSyncError: ""
     property var transitionSettings: null
 
@@ -78,18 +75,6 @@ Window {
         id: settings
     }
 
-    // QSettings may return a single string when only one directory is stored
-    property var watchDirs: {
-        var d = settings.value("library/watchDirectories")
-        if (!d)
-            d = []
-        else if (!Array.isArray(d))
-            d = [d]
-        if (d.length === 0)
-            d = [defaultMusicDir]
-        return d
-    }
-
     ColumnLayout {
         anchors.fill: parent
         spacing: 10
@@ -123,170 +108,36 @@ Window {
             Layout.fillHeight: true
 
             // General Tab
-            Kirigami.FormLayout {
-                width: parent.width
+            ScrollView {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                clip: true
 
-                Kirigami.Heading {
-                    level: 4
-                    text: qsTr("Library Settings")
-                }
+                ColumnLayout {
+                    width: parent.width
 
-                Label {
-                    Kirigami.FormData.label: qsTr("Music folders:")
-                    text: watchDirs.join("; ")
-                    wrapMode: Text.Wrap
-                    Layout.fillWidth: true
-                }
-
-                Button {
-                    Kirigami.FormData.label: " "
-                    text: qsTr("Rescan Library")
-                    onClicked: libraryScanner.rescanAll()
-                }
-
-                Kirigami.Separator {
-                    Layout.fillWidth: true
-                }
-
-                Kirigami.Heading {
-                    level: 4
-                    text: qsTr("ListenBrainz Settings")
-                }
-
-                Label {
-                    text: StatisticsManager.credentialsValid
-                          ? qsTr("Connected as %1").arg(StatisticsManager.listenBrainzUsername)
-                          : qsTr("Create a ListenBrainz account and copy your user token from its settings page.")
-                    wrapMode: Text.Wrap
-                    Layout.fillWidth: true
-                }
-
-                Button {
-                    text: qsTr("Open ListenBrainz settings")
-                    onClicked: Qt.openUrlExternally("https://listenbrainz.org/settings/")
-                }
-
-                TextField {
-                    id: listenbrainzTokenField
-
-                    placeholderText: qsTr("ListenBrainz user token")
-                    text: StatisticsManager.listenBrainzToken
-                    echoMode: TextField.Password
-                }
-
-                Button {
-                    text: qsTr("Connect ListenBrainz Account")
-                    visible: !StatisticsManager.credentialsValid
-                    onClicked: {
-                        listenBrainzStatus = qsTr("Validating ListenBrainz token…")
-                        StatisticsManager.setListenBrainzCredentials(listenbrainzTokenField.text, "")
-                        StatisticsManager.validateListenBrainzCredentials()
+                    Kirigami.Heading {
+                        level: 4
+                        text: qsTr("Library Settings")
                     }
-                }
+                    SettingsLibrarySection { Layout.fillWidth: true }
 
-                Button {
-                    text: qsTr("Disconnect ListenBrainz")
-                    visible: StatisticsManager.credentialsValid
-                    onClicked: {
-                        StatisticsManager.setListenBrainzCredentials("", "")
-                        listenbrainzTokenField.text = ""
-                        listenBrainzStatus = ""
+                    Kirigami.Separator { Layout.fillWidth: true }
+
+                    Kirigami.Heading {
+                        level: 4
+                        text: qsTr("ListenBrainz Settings")
                     }
-                }
+                    SettingsListenBrainzSection { Layout.fillWidth: true }
 
-                Label {
-                    text: listenBrainzStatus
-                    visible: listenBrainzStatus.length > 0
-                    wrapMode: Text.Wrap
-                    Layout.fillWidth: true
-                }
+                    Kirigami.Separator { Layout.fillWidth: true }
 
-                Connections {
-                    target: StatisticsManager
-
-                    function onListenBrainzCredentialsError(message) {
-                        settingsWindow.listenBrainzStatus = message
+                    Kirigami.Heading {
+                        level: 4
+                        text: qsTr("Last.fm Authentication")
                     }
-
-                    function onCredentialsValidChanged(valid) {
-                        if (valid) {
-                            settingsWindow.listenBrainzStatus =
-                                    qsTr("Connected to ListenBrainz as %1.")
-                                    .arg(StatisticsManager.listenBrainzUsername)
-                            listenbrainzTokenField.text = StatisticsManager.listenBrainzToken
-                        }
-                    }
+                    SettingsLastfmSection { Layout.fillWidth: true }
                 }
-
-                Kirigami.Separator {
-                    Layout.fillWidth: true
-                }
-
-                Kirigami.Heading {
-                    level: 4
-                    text: qsTr("Last.fm Authentication")
-                }
-
-                Button {
-                    text: lastfmAuthToken
-                          ? qsTr("Complete Last.fm Authentication")
-                          : qsTr("Authenticate Last.fm")
-                    onClicked: {
-                        if (lastfmAuthToken) {
-                            lastfmAuthStatus = qsTr("Completing Last.fm authentication…")
-                            StatisticsManager.completeLastfmAuth(lastfmAuthToken)
-                        } else {
-                            lastfmAuthStatus = qsTr("Requesting Last.fm authorization…")
-                            StatisticsManager.startLastfmAuth()
-                        }
-                    }
-                    visible: !StatisticsManager.lastfmCredentialsValid
-                }
-
-                Label {
-                    text: lastfmAuthStatus
-                    visible: lastfmAuthStatus.length > 0
-                    wrapMode: Text.Wrap
-                    Layout.fillWidth: true
-                }
-
-                Button {
-                    text: qsTr("Deauthenticate Last.fm")
-                    onClicked: {
-                        lastfmAuthToken = ""
-                        lastfmAuthStatus = ""
-                        StatisticsManager.setLastfmCredentials("", "", "")
-                    }
-                    visible: StatisticsManager.lastfmCredentialsValid
-                }
-
-                Connections {
-                    target: StatisticsManager
-
-                    function onLastfmAuthTokenReceived(token, authUrl) {
-                        settingsWindow.lastfmAuthToken = token
-                        if (Qt.openUrlExternally(authUrl)) {
-                            settingsWindow.lastfmAuthStatus =
-                                    qsTr("Approve Quester in your browser, then return here and complete authentication.")
-                        } else {
-                            settingsWindow.lastfmAuthStatus =
-                                    qsTr("Open this URL to authorize Quester: %1").arg(authUrl)
-                        }
-                    }
-
-                    function onLastfmAuthError(message) {
-                        settingsWindow.lastfmAuthStatus = message
-                    }
-
-                    function onLastfmCredentialsValidChanged(valid) {
-                        if (valid && settingsWindow.lastfmAuthToken.length > 0) {
-                            settingsWindow.lastfmAuthToken = ""
-                            settingsWindow.lastfmAuthStatus =
-                                    qsTr("Authenticated as %1").arg(StatisticsManager.lastfmUsername)
-                        }
-                    }
-                }
-
             }
 
             // Visualizer Tab
