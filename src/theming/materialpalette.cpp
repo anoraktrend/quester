@@ -1,0 +1,139 @@
+#include "materialpalette.h"
+
+#include <algorithm>
+#include <cmath>
+
+namespace {
+
+constexpr double kPi = 3.14159265358979323846;
+
+double srgbToLinear(double c)
+{
+    return c <= 0.04045 ? c / 12.92 : std::pow((c + 0.055) / 1.055, 2.4);
+}
+
+double linearToSrgb(double c)
+{
+    return c <= 0.0031308 ? 12.92 * c : 1.055 * std::pow(c, 1.0 / 2.4) - 0.055;
+}
+
+struct LinearRgb {
+    double r, g, b;
+};
+
+// OKLab -> linear sRGB (may leave the [0,1] gamut for vivid colors).
+LinearRgb linearFromOklab(double l, double a, double b)
+{
+    const double l_ = l + 0.3963377774 * a + 0.2158037573 * b;
+    const double m_ = l - 0.1055613458 * a - 0.0638541728 * b;
+    const double s_ = l - 0.0894841775 * a - 1.2914855480 * b;
+    const double L = l_ * l_ * l_;
+    const double M = m_ * m_ * m_;
+    const double S = s_ * s_ * s_;
+    return {
+        4.0767416621 * L - 3.3077115913 * M + 0.2309699292 * S,
+        -1.2684380046 * L + 2.6097574011 * M - 0.3413193965 * S,
+        -0.0041960863 * L - 0.7034186147 * M + 1.7076147010 * S,
+    };
+}
+
+bool inGamut(const LinearRgb &c)
+{
+    constexpr double eps = 0.001;
+    return c.r >= -eps && c.r <= 1.0 + eps && c.g >= -eps && c.g <= 1.0 + eps && c.b >= -eps && c.b <= 1.0 + eps;
+}
+
+QColor toQColor(const LinearRgb &c)
+{
+    const auto channel = [](double v) {
+        const double s = linearToSrgb(std::clamp(v, 0.0, 1.0)) * 255.0;
+        return static_cast<int>(std::lround(std::clamp(s, 0.0, 255.0)));
+    };
+    return QColor(channel(c.r), channel(c.g), channel(c.b));
+}
+
+} // namespace
+
+OklabColor oklabFromQColor(const QColor &color)
+{
+    const double r = srgbToLinear(color.redF());
+    const double g = srgbToLinear(color.greenF());
+    const double b = srgbToLinear(color.blueF());
+    const double l = 0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b;
+    const double m = 0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b;
+    const double s = 0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b;
+    const double l_ = std::cbrt(l);
+    const double m_ = std::cbrt(m);
+    const double s_ = std::cbrt(s);
+    return {
+        0.2104542553 * l_ + 0.7936177850 * m_ - 0.0040720468 * s_,
+        1.9779984951 * l_ - 2.4285922050 * m_ + 0.4505937099 * s_,
+        0.0259040371 * l_ + 0.7827717662 * m_ - 0.8086757660 * s_,
+    };
+}
+
+QColor qColorFromOklab(double l, double a, double b)
+{
+    l = std::clamp(l, 0.0, 1.0);
+    // Vivid OKLab colors can sit outside sRGB; walk chroma down until the
+    // color fits (this is what HCT's gamut mapping approximates).
+    const double chroma = std::hypot(a, b);
+    const double hue = chroma > 1e-9 ? std::atan2(b, a) : 0.0;
+    for (int i = 0; i <= 60; ++i) {
+        const double c = chroma * std::pow(0.9, i);
+        const LinearRgb rgb = linearFromOklab(l, c * std::cos(hue), c * std::sin(hue));
+        if (inGamut(rgb))
+            return toQColor(rgb);
+    }
+    // Never out of gamut at zero chroma; fall back to plain gray.
+    return toQColor(linearFromOklab(l, 0.0, 0.0));
+}
+
+QColor qColorFromOklab(const OklabColor &oklab)
+{
+    return qColorFromOklab(oklab.l, oklab.a, oklab.b);
+}
+
+QColor materialTone(const QColor &seed, double tone, double chromaScale, double fixedChroma)
+{
+    const OklabColor s = oklabFromQColor(seed);
+    const double hue = std::atan2(s.b, s.a);
+    const double seedChroma = std::hypot(s.a, s.b);
+    const double chroma = fixedChroma >= 0.0
+        ? fixedChroma
+        : std::min(seedChroma * chromaScale, 0.30); // cap neon chroma
+    return qColorFromOklab(std::clamp(tone, 0.0, 1.0), chroma * std::cos(hue), chroma * std::sin(hue));
+}
+
+MaterialScheme materialSchemeFromSeed(const QColor &seed, bool dark)
+{
+    // Material 3 scheme tones (HCT tone ~= OKLab L here).
+    const double primaryTone = dark ? 0.80 : 0.40;
+    const double onPrimaryTone = dark ? 0.20 : 1.00;
+    const double containerTone = dark ? 0.30 : 0.90;
+    const double onContainerTone = dark ? 0.90 : 0.10;
+    const double surfaceTone = dark ? 0.06 : 0.985;
+    const double onSurfaceTone = dark ? 0.90 : 0.10;
+    const double surfaceVariantTone = dark ? 0.30 : 0.90;
+    const double outlineTone = dark ? 0.80 : 0.60;
+    const double neutralChroma = dark ? 0.008 : 0.006;
+    const double neutralVariantChroma = dark ? 0.030 : 0.018;
+
+    MaterialScheme scheme;
+    scheme.primary = materialTone(seed, primaryTone, 1.0);
+    scheme.onPrimary = materialTone(seed, onPrimaryTone, 0.0, 0.0);
+    scheme.primaryContainer = materialTone(seed, containerTone, 1.0);
+    scheme.onPrimaryContainer = materialTone(seed, onContainerTone, 0.0, 0.0);
+    scheme.secondary = materialTone(seed, primaryTone, 0.5);
+    scheme.onSecondary = materialTone(seed, onPrimaryTone, 0.0, 0.0);
+    scheme.secondaryContainer = materialTone(seed, containerTone, 0.5);
+    scheme.onSecondaryContainer = materialTone(seed, onContainerTone, 0.0, 0.0);
+    scheme.background = materialTone(seed, surfaceTone, 0.0, neutralChroma);
+    scheme.surface = scheme.background;
+    scheme.surfaceVariant = materialTone(seed, surfaceVariantTone, 0.0, neutralVariantChroma);
+    scheme.onBackground = materialTone(seed, onSurfaceTone, 0.0, neutralChroma);
+    scheme.onSurface = scheme.onBackground;
+    scheme.outline = materialTone(seed, outlineTone, 0.0, neutralVariantChroma);
+    Q_UNUSED(kPi)
+    return scheme;
+}

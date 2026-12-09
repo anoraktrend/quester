@@ -26,3 +26,10 @@ target_link_libraries(test_models PRIVATE Qt6::Test Qt6::Sql QuesterLibrary)
 target_include_directories(test_models
     PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src ${CMAKE_CURRENT_SOURCE_DIR}/../src/library)
 add_test(NAME test_models COMMAND test_models)
+
+# Material You palette math is pure C++/QtGui — testable on desktop.
+add_executable(test_materialpalette test_materialpalette.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src/theming/materialpalette.cpp)
+target_link_libraries(test_materialpalette PRIVATE Qt6::Test Qt6::Gui)
+target_include_directories(test_materialpalette PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+add_test(NAME test_materialpalette COMMAND test_materialpalette)
