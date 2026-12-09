@@ -286,6 +286,13 @@ auto main(int argc, char *argv[]) -> int
         return 0;
     }
 
+#ifdef Q_OS_ANDROID
+    // Never daemonize on Android: the Qt main loop runs on a JVM-created thread
+    // and fork() gives the child no ART/JNI state, so the first JNI call in the
+    // child aborts the process ("java_class == null"). Android also kills
+    // detached processes that own no Activity.
+    shouldDetach = false;
+#endif
     if (shouldDetach) {
         pid_t pid = fork();
         if (pid < 0) return 1;
