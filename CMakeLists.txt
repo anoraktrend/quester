@@ -300,6 +300,16 @@ qt_add_qml_module(quester
     RESOURCE_PREFIX qml
 )
 
+# KDE QML modules install outside Qt's own qml directory on Android
+# (lib/qml), which androiddeployqt does not scan; without this import path
+# qmlimportscanner misses org.kde.kirigami, its plugin is not packaged, and
+# main.qml fails to load with "plugin qml_org_kde_kirigami_Kirigamiplugin not
+# found". The property feeds qml-import-paths in the deployment settings.
+if(ANDROID)
+    set_target_properties(quester PROPERTIES
+        QT_QML_IMPORT_PATH "${CMAKE_INSTALL_PREFIX}/lib/qml")
+endif()
+
 # Link libraries
 target_link_libraries(quester PRIVATE
     KF6::Kirigami
