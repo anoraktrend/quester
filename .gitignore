@@ -9,3 +9,11 @@ temp/
 
 # Breeze icons extracted from android/breeze-icons-*.tar.xz at configure time (Android APK assets)
 android/assets/icons/
+
+# ...but keep the Android Java package sources (androiddeployqt compiles them)
+!android/src/
+!android/src/org/
+!android/src/org/qtproject/
+!android/src/org/qtproject/example/
+!android/src/org/qtproject/example/quester/
+!android/src/org/qtproject/example/quester/*.java
