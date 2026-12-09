@@ -255,8 +255,21 @@ qt_add_executable(quester
     src/models/qplaylistmodel.cpp
     src/settingswrapper.cpp
     src/settingswrapper.h
+    src/theming/materialpalette.cpp
+    src/theming/materialpalette.h
+    src/theming/systemtheme.cpp
+    src/theming/systemtheme.h
+    src/theming/systemtheme_platform.h
     ${quester_resources}
 )
+
+# System theme source: JNI reader of the phone's wallpaper/night mode on
+# Android, a stub everywhere else.
+if(ANDROID)
+    target_sources(quester PRIVATE src/theming/systemtheme_android.cpp)
+else()
+    target_sources(quester PRIVATE src/theming/systemtheme_stub.cpp)
+endif()
 
 # System tray: desktop only (no StatusNotifierItem on Android)
 if(NOT ANDROID)
@@ -314,7 +327,14 @@ qt_add_qml_module(quester
 # found". The property feeds qml-import-paths in the deployment settings.
 if(ANDROID)
     set_target_properties(quester PROPERTIES
-        QT_QML_IMPORT_PATH "${CMAKE_INSTALL_PREFIX}/lib/qml")
+        QT_QML_IMPORT_PATH "${CMAKE_INSTALL_PREFIX}/lib/qml"
+        # Custom manifest template (android/AndroidManifest.xml) — adds
+        # android:usesCleartextTraffic="true" so the platform MediaPlayer
+        # backend can stream from plain-HTTP LAN Jellyfin servers (Android
+        # blocks cleartext for targetSdk >= 28 by default; without this the
+        # library syncs fine over QNAM sockets but playback fails with
+        # "Cleartext HTTP traffic to <host> not permitted").
+        QT_ANDROID_PACKAGE_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/android")
 endif()
 
 # Link libraries

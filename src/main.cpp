@@ -33,6 +33,7 @@
 #include <QQmlEngine>
 #include <QSettings>
 #include "settingswrapper.h"
+#include "theming/systemtheme.h"
 #include "trayicon.h"
 #include <QtQml>
 #include <QQuickImageProvider>
@@ -542,6 +543,9 @@ auto main(int argc, char *argv[]) -> int
     // Create SettingsWrapper
     SettingsWrapper settingsWrapper;
 
+    // Phone theme (Material You) on Android; inert elsewhere
+    SystemTheme systemTheme;
+
 #if !defined(__APPLE__) && !defined(__ANDROID__)
     // Create DBusService wired to new Qt Multimedia backend
     DBusService dbusService(&mediaPlayerManager, &queueManager, &playlistManager);
@@ -624,6 +628,15 @@ auto main(int argc, char *argv[]) -> int
     qmlRegisterSingletonInstance("net.helltop.quester", 1, 0, "AudioOutputSelector", &audioOutputSelector);
     qmlRegisterSingletonInstance("net.helltop.quester", 1, 0, "SettingsWrapper", &settingsWrapper);
     qmlRegisterSingletonInstance("net.helltop.quester", 1, 0, "StatisticsManager", &statisticsManager);
+    qmlRegisterSingletonInstance("net.helltop.quester", 1, 0, "SystemTheme", &systemTheme);
+
+    // Re-read the phone's wallpaper colors / night mode whenever the app
+    // comes to the foreground (covers a wallpaper change while backgrounded).
+    QObject::connect(&app, &QGuiApplication::applicationStateChanged, &systemTheme,
+                     [&systemTheme](Qt::ApplicationState state) {
+                         if (state == Qt::ApplicationActive)
+                             systemTheme.refresh();
+                     });
 
     // Set context properties for QML (models as context properties)
 #ifndef Q_OS_ANDROID
@@ -677,6 +690,10 @@ auto main(int argc, char *argv[]) -> int
     });
 
     const QUrl url(u"qrc:/qml/net/helltop/quester/qml/main.qml"_s);
+
+    // System theme: refresh once the QML engine is up (activity fully started)
+    QObject::connect(&engine, &QQmlApplicationEngine::objectCreated, &systemTheme,
+                     [&systemTheme]() { systemTheme.refresh(); }, Qt::QueuedConnection);
 
     // Start library scan on startup (background)
     QObject::connect(&engine, &QQmlApplicationEngine::objectCreated, &libraryScanner, [&libraryScanner]() {

@@ -20,13 +20,16 @@ Kirigami.ApplicationWindow {
     property string rouletteAlbumCover: ""
     property bool rouletteHasAlbum: false
     property string queueSaveResult: ""
-    property color themeBackgroundColor: Kirigami.Theme.backgroundColor || "#1a1a1a"
-    property color themeViewBackgroundColor: Kirigami.Theme.viewBackgroundColor || "#2a2a2a"
-    property color themeAlternateBackgroundColor: Kirigami.Theme.alternateBackgroundColor || "#333333"
-    property color themeHighlightColor: Kirigami.Theme.highlightColor || "#0078d4"
-    property color themeTextColor: Kirigami.Theme.textColor || "#ffffff"
-    property color themeHighlightedTextColor: Kirigami.Theme.highlightedTextColor || "#ffffff"
-    property color themeButtonBackgroundColor: Kirigami.Theme.buttonBackgroundColor || "#404040"
+    // On Android the phone's theme wins: SystemTheme follows the wallpaper
+    // (Material You dynamic colors) and the system light/dark mode. Elsewhere
+    // SystemTheme.available is false and we keep the Kirigami theme.
+    property color themeBackgroundColor: SystemTheme.available ? SystemTheme.backgroundColor : (Kirigami.Theme.backgroundColor || "#1a1a1a")
+    property color themeViewBackgroundColor: SystemTheme.available ? SystemTheme.viewBackgroundColor : (Kirigami.Theme.viewBackgroundColor || "#2a2a2a")
+    property color themeAlternateBackgroundColor: SystemTheme.available ? SystemTheme.alternateBackgroundColor : (Kirigami.Theme.alternateBackgroundColor || "#333333")
+    property color themeHighlightColor: SystemTheme.available ? SystemTheme.highlightColor : (Kirigami.Theme.highlightColor || "#0078d4")
+    property color themeTextColor: SystemTheme.available ? SystemTheme.textColor : (Kirigami.Theme.textColor || "#ffffff")
+    property color themeHighlightedTextColor: SystemTheme.available ? SystemTheme.highlightedTextColor : (Kirigami.Theme.highlightedTextColor || "#ffffff")
+    property color themeButtonBackgroundColor: SystemTheme.available ? SystemTheme.buttonBackgroundColor : (Kirigami.Theme.buttonBackgroundColor || "#404040")
     readonly property int queueVisualizerTransitionDuration:
         debugBuild && visualizerView.settings.debugInstantQueueVisualizerTransition
         ? 0
@@ -234,8 +237,11 @@ Kirigami.ApplicationWindow {
         queueSaveResultDialog.open()
     }
 
-    width: 800
-    height: 600
+    // Android is a phone surface: take the screen's logical size instead of
+    // the 800x600 desktop default (which renders 1600x1200 at dpr 2 and gets
+    // clipped by the 720 px screen).
+    width: Qt.platform.os === "android" ? Screen.availableWidth : 800
+    height: Qt.platform.os === "android" ? Screen.availableHeight : 600
     visible: !startMinimized
     color: themeBackgroundColor
     visibility: startFullscreen ? Kirigami.ApplicationWindow.FullScreen : (startMinimized ? Kirigami.ApplicationWindow.Minimized : Kirigami.ApplicationWindow.Windowed)
