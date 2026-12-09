@@ -1157,6 +1157,7 @@ void AudioVisualizer::loadPresets()
     // 1. Load bundled/system presets
     QStringList paths
         = {
+            QStringLiteral(":/presets/visualizerGradients/presets.json"),
 #ifdef QT_QML_SOURCE_DIR
             QStringLiteral(QT_QML_SOURCE_DIR) + "/presets/visualizerGradients/presets.json",
 #endif
@@ -1253,6 +1254,7 @@ QString AudioVisualizer::loadVisualizerGradients()
 {
     QStringList paths
         = {
+            QStringLiteral(":/presets/visualizerGradients/presets.json"),
 #ifdef QT_QML_SOURCE_DIR
             QStringLiteral(QT_QML_SOURCE_DIR) + "/presets/visualizerGradients/presets.json",
 #endif
@@ -1274,7 +1276,8 @@ QString AudioVisualizer::loadVisualizerGradients()
         }
     }
 
-    return QString();
+    // Never hand QML an empty string: JSON.parse("") throws at component load.
+    return QStringLiteral("{}");
 }
 
 

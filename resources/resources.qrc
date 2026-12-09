@@ -11,4 +11,7 @@
         <file alias="previous.svg">icons/previous.svg</file>
         <file alias="quit.svg">icons/quit.svg</file>
     </qresource>
+    <qresource prefix="/presets/visualizerGradients">
+        <file alias="presets.json">../presets/visualizerGradients/presets.json</file>
+    </qresource>
 </RCC>
