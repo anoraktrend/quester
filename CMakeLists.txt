@@ -304,6 +304,7 @@ qt_add_qml_module(quester
         qml/SettingsShuffleSection.qml
         qml/SettingsQueueSection.qml
         qml/SettingsJellyfinSection.qml
+        qml/SettingsPage.qml
     RESOURCE_PREFIX qml
 )
 
