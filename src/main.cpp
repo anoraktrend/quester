@@ -347,7 +347,15 @@ auto main(int argc, char *argv[]) -> int
     }
 
     g_logFile = std::make_unique<QFile>(logPath);
-    if (g_logFile->open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text)) {
+    const bool logFileOpen = g_logFile->open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text);
+#ifdef Q_OS_ANDROID
+    // A missing log file must never cost us diagnostics on Android: the logcat
+    // bridge inside myMessageHandler is the only way to see Qt output on a
+    // release-signed APK, so report the failure and install the handler anyway.
+    __android_log_print(ANDROID_LOG_INFO, "quester", "log file %s: %s",
+                        qPrintable(logPath), logFileOpen ? "opened" : qPrintable(g_logFile->errorString()));
+#endif
+    if (logFileOpen) {
         // Redirect stdout/stderr to log file if detached to capture library output
         if (g_isDetached) {
             int fd = g_logFile->handle();
@@ -356,15 +364,17 @@ auto main(int argc, char *argv[]) -> int
                 dup2(fd, STDERR_FILENO);
             }
         }
-        qInstallMessageHandler(myMessageHandler);
-        
-        // Install Signal Handlers
-        signal(SIGSEGV, crashHandler);
-        signal(SIGABRT, crashHandler);
-        signal(SIGFPE, crashHandler);
-        signal(SIGILL, crashHandler);
-        signal(SIGBUS, crashHandler);
+    } else {
+        g_logFile.reset();
     }
+    qInstallMessageHandler(myMessageHandler);
+
+    // Install Signal Handlers
+    signal(SIGSEGV, crashHandler);
+    signal(SIGABRT, crashHandler);
+    signal(SIGFPE, crashHandler);
+    signal(SIGILL, crashHandler);
+    signal(SIGBUS, crashHandler);
 
     QObject::connect(&app, &QCoreApplication::aboutToQuit, []() -> void {
         QMutexLocker locker(&g_logMutex);
@@ -382,6 +392,10 @@ auto main(int argc, char *argv[]) -> int
     });
 
     // Single Instance Check
+#ifndef Q_OS_ANDROID
+    // Android owns app lifetime: the system reuses one Activity and may start
+    // spare processes (Samsung preload), so a desktop-style single-instance
+    // handshake makes two Qt instances fight and kills the real one.
     QString serverName = QStringLiteral("QuesterSingleInstance");
     // Test/dev instances can run beside the real app via QUESTER_INSTANCE_SUFFIX
     if (const QString suffix = qEnvironmentVariable("QUESTER_INSTANCE_SUFFIX"); !suffix.isEmpty())
@@ -402,6 +416,7 @@ auto main(int argc, char *argv[]) -> int
         socket.disconnectFromServer();
         return 0;
     }
+#endif
 
     if (qEnvironmentVariableIsEmpty("QT_QUICK_CONTROLS_STYLE")) {
         QQuickStyle::setStyle("org.kde.desktop");
@@ -427,6 +442,7 @@ auto main(int argc, char *argv[]) -> int
 
     // Start Single Instance Server
     QQuickWindow *mainWindow = nullptr;
+#ifndef Q_OS_ANDROID
     QLocalServer singleInstanceServer;
     QLocalServer::removeServer(serverName); // Clean up stale socket
     if (singleInstanceServer.listen(serverName)) {
@@ -445,6 +461,7 @@ auto main(int argc, char *argv[]) -> int
             QObject::connect(clientConnection, &QLocalSocket::disconnected, clientConnection, &QLocalSocket::deleteLater);
         });
     }
+#endif
 
 #if !defined(__APPLE__) && !defined(__ANDROID__)
     // MPRIS over D-Bus is Linux-only; macOS has no D-Bus session bus
