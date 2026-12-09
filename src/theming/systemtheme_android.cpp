@@ -28,11 +28,12 @@ QJniObject androidActivity()
 }
 
 // Clears a pending JNI exception so the next call starts clean.
+// (QJniEnvironment is pointer-like: use operator->.)
 void clearException(const char *what)
 {
     QJniEnvironment env;
-    if (env.ExceptionCheck()) {
-        env.ExceptionClear();
+    if (env->ExceptionCheck()) {
+        env->ExceptionClear();
         qWarning("quester: JNI exception while reading %s — using fallback", what);
     }
 }
@@ -82,7 +83,7 @@ bool questerPlatformTheme(QColor &seed, bool &dark)
     seed = QColor(kFallbackSeed);
     const QJniObject wallpaperManager = QJniObject::callStaticObjectMethod(
         "android/app/WallpaperManager", "getInstance",
-        "(Landroid/content/Context;)Landroid/app/WallpaperManager;", activity);
+        "(Landroid/content/Context;)Landroid/app/WallpaperManager;", activity.object<jobject>());
     clearException("WallpaperManager.getInstance");
     if (wallpaperManager.isValid()) {
         const QJniObject colors = wallpaperManager.callObjectMethod(
