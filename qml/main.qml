@@ -680,7 +680,11 @@ Kirigami.ApplicationWindow {
         }
 
         title: qsTr("Quester")
-        actions: [
+        // Kirigami renders Page.actions as a Material bottom action bar on
+        // mobile with a 48dp minimum height even when empty — it steals room
+        // from the player footer. On Android the same actions live in the
+        // global drawer and the page action list stays empty.
+        property list<Kirigami.Action> desktopActions: [
             Kirigami.Action { text: qsTr("Tracks View"); icon.name: "view-media-track"; visible: Qt.platform.os !== "android" && coverFlow.state === "libraryView"; checked: coverFlow.viewMode === "tracks"; onTriggered: coverFlow.viewMode = "tracks" },
             Kirigami.Action { text: qsTr("Grid View"); icon.name: "view-list-icons"; visible: Qt.platform.os !== "android" && coverFlow.state === "libraryView"; checked: coverFlow.viewMode === "grid"; onTriggered: coverFlow.viewMode = "grid" },
             Kirigami.Action { text: qsTr("Artists View"); icon.name: "view-media-artist"; visible: Qt.platform.os !== "android" && coverFlow.state === "libraryView"; checked: coverFlow.viewMode === "artists"; onTriggered: coverFlow.viewMode = "artists" },
@@ -719,6 +723,7 @@ Kirigami.ApplicationWindow {
             }
 
         ]
+        actions: Qt.platform.os === "android" ? [] : desktopActions
 
         footer: Item {
             id: bottomControls
