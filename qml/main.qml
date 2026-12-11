@@ -886,9 +886,12 @@ Kirigami.ApplicationWindow {
                         }
                         Button {
                             contentItem: MIcon { glyph: MediaPlayerManager.state === MediaPlayerManager.Playing ? "pause" : "play_arrow"; breezeName: MediaPlayerManager.state === MediaPlayerManager.Playing ? "media-playback-pause" : "media-playback-start"; size: 24 * fontScale; color: themeHighlightedTextColor }
-                            background: Rectangle { anchors.centerIn: parent; width: Math.min(parent.width, parent.height); height: width; radius: width / 2; color: themeHighlightColor }
-                            Layout.preferredWidth: Qt.platform.os === "android" ? 52 : -1
-                            Layout.preferredHeight: Qt.platform.os === "android" ? 52 : -1
+                            // Anchor the disc to the glyph, not to the button: the
+                            // button can be wider/taller than the icon, and the
+                            // footer row clips anything that overflows it.
+                            background: Rectangle { anchors.centerIn: parent.contentItem; width: Math.min(parent.width, parent.height); height: width; radius: width / 2; color: themeHighlightColor }
+                            Layout.preferredWidth: Qt.platform.os === "android" ? 52 : 48
+                            Layout.preferredHeight: Qt.platform.os === "android" ? 52 : 48
                             onClicked: MediaPlayerManager.state === MediaPlayerManager.Playing ? MediaPlayerManager.pause() : MediaPlayerManager.play()
                             ToolTip.visible: hovered
                             ToolTip.text: qsTr("Play/Pause")
@@ -1039,10 +1042,13 @@ Kirigami.ApplicationWindow {
                         ToolTip.text: qsTr("Previous")
                     }
                     Button {
-                        contentItem: MIcon { glyph: MediaPlayerManager.state === MediaPlayerManager.Playing ? "pause" : "play_arrow"; breezeName: MediaPlayerManager.state === MediaPlayerManager.Playing ? "media-playback-pause" : "media-playback-start"; size: 48 * controlScale * fontScale; color: themeHighlightedTextColor }
-                        background: Rectangle { anchors.centerIn: parent; width: Math.min(parent.width, parent.height); height: width; radius: width / 2; color: themeHighlightColor }
-                        Layout.preferredWidth: Qt.platform.os === "android" ? 52 : -1
-                        Layout.preferredHeight: Qt.platform.os === "android" ? 52 : -1
+                        contentItem: MIcon { glyph: MediaPlayerManager.state === MediaPlayerManager.Playing ? "pause" : "play_arrow"; breezeName: MediaPlayerManager.state === MediaPlayerManager.Playing ? "media-playback-pause" : "media-playback-start"; size: Qt.platform.os === "android" ? 48 * controlScale * fontScale : Math.min(48 * controlScale * fontScale, 52); color: themeHighlightedTextColor }
+                        // Keep the disc centered on the glyph and inside the
+                        // footer: previously the background was as tall as the
+                        // oversized button and got clipped at the footer edge.
+                        background: Rectangle { anchors.centerIn: parent.contentItem; width: Math.min(parent.width, parent.height); height: width; radius: width / 2; color: themeHighlightColor }
+                        Layout.preferredWidth: Qt.platform.os === "android" ? 52 : 60
+                        Layout.preferredHeight: Qt.platform.os === "android" ? 52 : 60
                         onClicked: MediaPlayerManager.state === MediaPlayerManager.Playing
                                    ? MediaPlayerManager.pause() : MediaPlayerManager.play()
                         ToolTip.visible: hovered
