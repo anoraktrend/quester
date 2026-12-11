@@ -1603,6 +1603,12 @@ Kirigami.ApplicationWindow {
                             }
                             window.openArtistView(name)
                         }
+                        // Touch has no right button: a long tap is the
+                        // right-click action. MouseArea suppresses the
+                        // following click once pressAndHold is handled.
+                        onPressAndHold: function(mouse) {
+                            artistContextMenu.popup(mouse.x, mouse.y)
+                        }
 
                         Menu {
                             id: artistContextMenu
@@ -1703,6 +1709,10 @@ Kirigami.ApplicationWindow {
                                 return
                             }
                             openTrackView(model.name, model.artist, model)
+                        }
+                        // Long tap = right click (see the artist delegate).
+                        onPressAndHold: function(mouse) {
+                            albumContextMenu.popup(mouse.x, mouse.y)
                         }
 
                         Menu {
@@ -2141,6 +2151,10 @@ Kirigami.ApplicationWindow {
                                         queueListView.setFlowIndex(index)
                                         queueListView.trackSelectionPending = false
                                         QueueManager.playQueueOrderIndex(index)
+                                    }
+                                    // Long tap = right click (see the artist delegate).
+                                    onPressAndHold: function(mouse) {
+                                        queueTrackContextMenu.popup(mouse.x, mouse.y)
                                     }
 
                                     Menu {
@@ -2583,6 +2597,10 @@ Kirigami.ApplicationWindow {
                                         trackId: model.trackId
                                     })
                                 }
+                            }
+                            // Long tap = right click (see the artist delegate).
+                            onPressAndHold: function(mouse) {
+                                trackContextMenu.popup(mouse.x, mouse.y)
                             }
 
                             Menu {
