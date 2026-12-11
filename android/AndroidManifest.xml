@@ -49,8 +49,12 @@
             android:name=".PlaybackService"
             android:exported="false"
             android:foregroundServiceType="mediaPlayback" />
+        <!-- QuesterActivity disables Qt's Android accessibility bridge before
+             it is initialised (see the class comment); leaving it enabled
+             makes the UI thread block in JNI on the album grid and triggers
+             repeated ANR dialogs. -->
         <activity
-            android:name="org.qtproject.qt.android.bindings.QtActivity"
+            android:name=".QuesterActivity"
             android:configChanges="orientation|uiMode|screenLayout|screenSize|smallestScreenSize|layoutDirection|locale|fontScale|keyboard|keyboardHidden|navigation|mcc|mnc|density"
             android:label="quester"
             android:launchMode="singleTop"
