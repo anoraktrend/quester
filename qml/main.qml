@@ -1,6 +1,7 @@
 import QtCore
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Controls.Material
 import QtQuick.Effects
 import QtQuick.Layouts
 import QtQuick.Window
@@ -32,6 +33,41 @@ Kirigami.ApplicationWindow {
     property color themeTextColor: SystemTheme.available ? SystemTheme.textColor : (Kirigami.Theme.textColor || "#ffffff")
     property color themeHighlightedTextColor: SystemTheme.available ? SystemTheme.highlightedTextColor : (Kirigami.Theme.highlightedTextColor || "#ffffff")
     property color themeButtonBackgroundColor: SystemTheme.available ? SystemTheme.buttonBackgroundColor : (Kirigami.Theme.buttonBackgroundColor || "#404040")
+    readonly property bool themeDark: SystemTheme.available ? SystemTheme.dark : themeBackgroundColor.hslLightness < 0.5
+
+    // Qt Quick Controls' Material style (the default QQC2 style on Android)
+    // has its own indigo/pink defaults which ignore the app palette — point
+    // it at the Material You scheme as well, or toolbars/dialogs/fields come
+    // out in stock Material colors that clash with the wallpaper theme.
+    Material.theme: themeDark ? Material.Dark : Material.Light
+    Material.background: themeBackgroundColor
+    Material.foreground: themeTextColor
+    Material.primary: themeHighlightColor
+    Material.accent: themeHighlightColor
+
+    // Kirigami's own chrome (page header title, its menu button, drawer
+    // entries, dialogs) reads Kirigami.Theme rather than our explicit
+    // theme* colors. Without this the Kirigami style paints dark-on-dark
+    // header text and symbols on the phone's dark wallpaper palette.
+    Binding { target: Kirigami.Theme; property: "textColor"; value: window.themeTextColor; when: SystemTheme.available }
+    Binding { target: Kirigami.Theme; property: "disabledTextColor"; value: Qt.alpha(window.themeTextColor, 0.6); when: SystemTheme.available }
+    Binding { target: Kirigami.Theme; property: "backgroundColor"; value: window.themeBackgroundColor; when: SystemTheme.available }
+    Binding { target: Kirigami.Theme; property: "alternateBackgroundColor"; value: window.themeAlternateBackgroundColor; when: SystemTheme.available }
+    Binding { target: Kirigami.Theme; property: "highlightColor"; value: window.themeHighlightColor; when: SystemTheme.available }
+    Binding { target: Kirigami.Theme; property: "highlightedTextColor"; value: window.themeHighlightedTextColor; when: SystemTheme.available }
+    Binding { target: Kirigami.Theme; property: "activeBackgroundColor"; value: window.themeHighlightColor; when: SystemTheme.available }
+    Binding { target: Kirigami.Theme; property: "activeTextColor"; value: window.themeHighlightedTextColor; when: SystemTheme.available }
+    Binding { target: Kirigami.Theme; property: "buttonBackgroundColor"; value: window.themeButtonBackgroundColor; when: SystemTheme.available }
+    Binding { target: Kirigami.Theme; property: "buttonTextColor"; value: window.themeTextColor; when: SystemTheme.available }
+    Binding { target: Kirigami.Theme; property: "viewBackgroundColor"; value: window.themeViewBackgroundColor; when: SystemTheme.available }
+    Binding { target: Kirigami.Theme; property: "viewTextColor"; value: window.themeTextColor; when: SystemTheme.available }
+    Binding { target: Kirigami.Theme; property: "viewAlternateBackgroundColor"; value: window.themeAlternateBackgroundColor; when: SystemTheme.available }
+    Binding { target: Kirigami.Theme; property: "headerBackgroundColor"; value: window.themeBackgroundColor; when: SystemTheme.available }
+    Binding { target: Kirigami.Theme; property: "headerTextColor"; value: window.themeTextColor; when: SystemTheme.available }
+    Binding { target: Kirigami.Theme; property: "headerAlternateBackgroundColor"; value: window.themeViewBackgroundColor; when: SystemTheme.available }
+    Binding { target: Kirigami.Theme; property: "tooltipBackgroundColor"; value: window.themeViewBackgroundColor; when: SystemTheme.available }
+    Binding { target: Kirigami.Theme; property: "tooltipTextColor"; value: window.themeTextColor; when: SystemTheme.available }
+
     readonly property int queueVisualizerTransitionDuration:
         debugBuild && visualizerView.settings.debugInstantQueueVisualizerTransition
         ? 0
@@ -579,12 +615,60 @@ Kirigami.ApplicationWindow {
         // force the themed colors so nothing renders pure white.
         background: Rectangle { color: themeViewBackgroundColor }
         actions: [
+            // On Android the page actions (rendered by Kirigami as a bottom
+            // Material action toolbar — stock indigo, eating the player
+            // footer) are hidden; expose them here instead.
+            Kirigami.Action { text: qsTr("Tracks View"); icon.name: "view-media-track"; visible: Qt.platform.os === "android" && coverFlow.state === "libraryView"; checked: coverFlow.viewMode === "tracks"; onTriggered: coverFlow.viewMode = "tracks" },
+            Kirigami.Action { text: qsTr("Grid View"); icon.name: "view-list-icons"; visible: Qt.platform.os === "android" && coverFlow.state === "libraryView"; checked: coverFlow.viewMode === "grid"; onTriggered: coverFlow.viewMode = "grid" },
+            Kirigami.Action { text: qsTr("Artists View"); icon.name: "view-media-artist"; visible: Qt.platform.os === "android" && coverFlow.state === "libraryView"; checked: coverFlow.viewMode === "artists"; onTriggered: coverFlow.viewMode = "artists" },
+            Kirigami.Action { text: qsTr("Filter Library"); icon.name: "edit-find"; visible: Qt.platform.os === "android" && coverFlow.state === "libraryView"; onTriggered: { mobileFilterField.text = coverFlow.libraryFilter; mobileFilterPopup.open() } },
             Kirigami.Action { icon.name: "view-refresh"; text: qsTr("Refresh Library"); onTriggered: libraryScanner.rescanAll() },
             Kirigami.Action { icon.name: "document-open-folder"; text: qsTr("Library"); onTriggered: coverFlow.state = "libraryView" },
             Kirigami.Action { icon.name: "media-optical-audio"; text: qsTr("Album Roulette"); onTriggered: spinAlbumRoulette() },
             Kirigami.Action { icon.name: "view-statistics"; text: qsTr("Wrapped"); onTriggered: coverFlow.state = "wrappedView" },
+            Kirigami.Action { icon.name: "playlist-editor"; text: qsTr("Playlists"); visible: Qt.platform.os === "android" && (coverFlow.state === "queueView" || coverFlow.state === "visualizerView"); onTriggered: coverFlow.openPlaylists() },
+            Kirigami.Action { icon.name: "go-previous"; text: qsTr("Back"); visible: Qt.platform.os === "android" && coverFlow.state === "playlistsView"; onTriggered: coverFlow.state = coverFlow.playlistReturnView },
+            // The phone footer is too narrow for shuffle/repeat buttons
+            Kirigami.Action { icon.name: "media-playlist-shuffle"; text: QueueManager.shuffle ? qsTr("Shuffle: On") : qsTr("Shuffle: Off"); visible: Qt.platform.os === "android"; onTriggered: QueueManager.setShuffle(!QueueManager.shuffle) },
+            Kirigami.Action { icon.name: QueueManager.loopMode === 2 ? "media-playlist-repeat-song" : "media-playlist-repeat"; text: QueueManager.loopMode === 0 ? qsTr("Repeat: Off") : (QueueManager.loopMode === 1 ? qsTr("Repeat: All") : qsTr("Repeat: One")); visible: Qt.platform.os === "android"; onTriggered: { if (QueueManager.loopMode === 0) QueueManager.setLoopMode(1); else if (QueueManager.loopMode === 1) QueueManager.setLoopMode(2); else QueueManager.setLoopMode(0) } },
             Kirigami.Action { icon.name: "configure"; text: qsTr("Settings"); onTriggered: coverFlow.state = "settingsView" }
         ]
+    }
+
+    // Search entry for the phone (the desktop Filter action lives in the
+    // page toolbar, which is hidden on Android).
+    Popup {
+        id: mobileFilterPopup
+        parent: Overlay.overlay
+        anchors.centerIn: Overlay.overlay
+        modal: true
+        width: Math.min(420, parent.width - 32)
+        padding: 16
+        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+        background: Rectangle {
+            color: themeViewBackgroundColor
+            radius: 12
+            border.width: 1
+            border.color: themeHighlightColor
+        }
+        contentItem: ColumnLayout {
+            spacing: 8
+            Label { text: qsTr("Filter current view"); color: themeTextColor; font.bold: true }
+            TextField {
+                id: mobileFilterField
+                Layout.fillWidth: true
+                placeholderText: qsTr("Filter current view…")
+                onTextChanged: {
+                    coverFlow.libraryFilter = text
+                    mobileFilterDebounce.restart()
+                }
+            }
+        }
+        Timer {
+            id: mobileFilterDebounce
+            interval: 300
+            onTriggered: coverFlow.refreshLibraryModeData()
+        }
     }
 
     pageStack.initialPage: Kirigami.Page {
@@ -597,13 +681,13 @@ Kirigami.ApplicationWindow {
 
         title: qsTr("Quester")
         actions: [
-            Kirigami.Action { text: qsTr("Tracks View"); icon.name: "view-media-track"; visible: coverFlow.state === "libraryView"; checked: coverFlow.viewMode === "tracks"; onTriggered: coverFlow.viewMode = "tracks" },
-            Kirigami.Action { text: qsTr("Grid View"); icon.name: "view-list-icons"; visible: coverFlow.state === "libraryView"; checked: coverFlow.viewMode === "grid"; onTriggered: coverFlow.viewMode = "grid" },
-            Kirigami.Action { text: qsTr("Artists View"); icon.name: "view-media-artist"; visible: coverFlow.state === "libraryView"; checked: coverFlow.viewMode === "artists"; onTriggered: coverFlow.viewMode = "artists" },
+            Kirigami.Action { text: qsTr("Tracks View"); icon.name: "view-media-track"; visible: Qt.platform.os !== "android" && coverFlow.state === "libraryView"; checked: coverFlow.viewMode === "tracks"; onTriggered: coverFlow.viewMode = "tracks" },
+            Kirigami.Action { text: qsTr("Grid View"); icon.name: "view-list-icons"; visible: Qt.platform.os !== "android" && coverFlow.state === "libraryView"; checked: coverFlow.viewMode === "grid"; onTriggered: coverFlow.viewMode = "grid" },
+            Kirigami.Action { text: qsTr("Artists View"); icon.name: "view-media-artist"; visible: Qt.platform.os !== "android" && coverFlow.state === "libraryView"; checked: coverFlow.viewMode === "artists"; onTriggered: coverFlow.viewMode = "artists" },
             Kirigami.Action {
                 text: qsTr("Filter")
                 icon.name: "edit-find"
-                visible: coverFlow.state === "libraryView"
+                visible: Qt.platform.os !== "android" && coverFlow.state === "libraryView"
                 displayComponent: Kirigami.SearchField {
                     id: libraryFilterField
                     Layout.preferredWidth: 220
@@ -624,13 +708,13 @@ Kirigami.ApplicationWindow {
             Kirigami.Action {
                 text: qsTr("Playlists")
                 icon.name: "playlist-editor"
-                visible: coverFlow.state === "queueView" || coverFlow.state === "visualizerView"
+                visible: Qt.platform.os !== "android" && (coverFlow.state === "queueView" || coverFlow.state === "visualizerView")
                 onTriggered: coverFlow.openPlaylists()
             },
             Kirigami.Action {
                 text: qsTr("Back")
                 icon.name: "go-previous"
-                visible: coverFlow.state === "playlistsView"
+                visible: Qt.platform.os !== "android" && coverFlow.state === "playlistsView"
                 onTriggered: coverFlow.state = coverFlow.playlistReturnView
             }
 
@@ -708,9 +792,9 @@ Kirigami.ApplicationWindow {
                     anchors.bottom: parent.bottom
                     anchors.left: parent.left
                     anchors.right: parent.right
-                    anchors.leftMargin: 20
-                    anchors.rightMargin: 20
-                    spacing: 20
+                    anchors.leftMargin: Qt.platform.os === "android" ? 16 : 20
+                    anchors.rightMargin: Qt.platform.os === "android" ? 16 : 20
+                    spacing: Qt.platform.os === "android" ? 12 : 20
 
                     Item {
                         Layout.fillWidth: true
@@ -718,8 +802,8 @@ Kirigami.ApplicationWindow {
 
                         Rectangle {
                             id: footerAlbumArt
-                            width: 64
-                            height: 64
+                            width: Qt.platform.os === "android" ? 48 : 64
+                            height: width
                             anchors.left: parent.left
                             anchors.verticalCenter: parent.verticalCenter
                             color: themeViewBackgroundColor
@@ -781,18 +865,44 @@ Kirigami.ApplicationWindow {
                             text: QueueManager.shuffle ? qsTr("Shuffle: Enabled") : qsTr("Shuffle: Disabled")
                             highlighted: QueueManager.shuffle
                             flat: !QueueManager.shuffle
+                            visible: Qt.platform.os !== "android"
                             onClicked: QueueManager.setShuffle(!QueueManager.shuffle)
                             ToolTip.visible: hovered
                             ToolTip.text: qsTr("Toggle shuffle")
                         }
-                        Button { contentItem: MIcon { glyph: "skip_previous"; breezeName: "media-skip-backward"; size: 22 * fontScale; color: themeTextColor } onClicked: MediaPlayerManager.previous(); flat: true; ToolTip.visible: hovered; ToolTip.text: qsTr("Previous") }
-                        Button { contentItem: MIcon { glyph: MediaPlayerManager.state === MediaPlayerManager.Playing ? "pause" : "play_arrow"; breezeName: MediaPlayerManager.state === MediaPlayerManager.Playing ? "media-playback-pause" : "media-playback-start"; size: 24 * fontScale; color: themeHighlightedTextColor } background: Rectangle { anchors.centerIn: parent; width: Math.min(parent.width, parent.height); height: width; radius: width / 2; color: themeHighlightColor } onClicked: MediaPlayerManager.state === MediaPlayerManager.Playing ? MediaPlayerManager.pause() : MediaPlayerManager.play(); ToolTip.visible: hovered; ToolTip.text: qsTr("Play/Pause") }
-                        Button { contentItem: MIcon { glyph: "skip_next"; breezeName: "media-skip-forward"; size: 22 * fontScale; color: themeTextColor } onClicked: MediaPlayerManager.next(); flat: true; ToolTip.visible: hovered; ToolTip.text: qsTr("Next") }
+                        Button {
+                            contentItem: MIcon { glyph: "skip_previous"; breezeName: "media-skip-backward"; size: 22 * fontScale; color: themeTextColor }
+                            flat: true
+                            Layout.preferredWidth: Qt.platform.os === "android" ? 40 : -1
+                            Layout.preferredHeight: Qt.platform.os === "android" ? 40 : -1
+                            onClicked: MediaPlayerManager.previous()
+                            ToolTip.visible: hovered
+                            ToolTip.text: qsTr("Previous")
+                        }
+                        Button {
+                            contentItem: MIcon { glyph: MediaPlayerManager.state === MediaPlayerManager.Playing ? "pause" : "play_arrow"; breezeName: MediaPlayerManager.state === MediaPlayerManager.Playing ? "media-playback-pause" : "media-playback-start"; size: 24 * fontScale; color: themeHighlightedTextColor }
+                            background: Rectangle { anchors.centerIn: parent; width: Math.min(parent.width, parent.height); height: width; radius: width / 2; color: themeHighlightColor }
+                            Layout.preferredWidth: Qt.platform.os === "android" ? 52 : -1
+                            Layout.preferredHeight: Qt.platform.os === "android" ? 52 : -1
+                            onClicked: MediaPlayerManager.state === MediaPlayerManager.Playing ? MediaPlayerManager.pause() : MediaPlayerManager.play()
+                            ToolTip.visible: hovered
+                            ToolTip.text: qsTr("Play/Pause")
+                        }
+                        Button {
+                            contentItem: MIcon { glyph: "skip_next"; breezeName: "media-skip-forward"; size: 22 * fontScale; color: themeTextColor }
+                            flat: true
+                            Layout.preferredWidth: Qt.platform.os === "android" ? 40 : -1
+                            Layout.preferredHeight: Qt.platform.os === "android" ? 40 : -1
+                            onClicked: MediaPlayerManager.next()
+                            ToolTip.visible: hovered
+                            ToolTip.text: qsTr("Next")
+                        }
                         Button {
                             property int mode: QueueManager.loopMode
                             contentItem: MIcon { glyph: mode === 2 ? "repeat_one" : "repeat"; breezeName: mode === 1 ? "media-playlist-repeat" : (mode === 2 ? "media-playlist-repeat-song" : "media-playlist-repeat"); size: 20 * fontScale; color: mode === 0 ? themeTextColor : themeHighlightColor }
                             opacity: mode === 0 ? 0.6 : 1
                             flat: true
+                            visible: Qt.platform.os !== "android"
                             onClicked: {
                                 if (mode === 0) QueueManager.setLoopMode(1)
                                 else if (mode === 1) QueueManager.setLoopMode(2)
@@ -866,7 +976,7 @@ Kirigami.ApplicationWindow {
 
                 Button {
                     anchors.left: parent.left
-                    anchors.leftMargin: 20
+                    anchors.leftMargin: Qt.platform.os === "android" ? 12 : 20
                     anchors.top: unifiedProgressBar.bottom
                     anchors.bottom: parent.bottom
                     visible: coverFlow.state !== "libraryView"
@@ -880,12 +990,12 @@ Kirigami.ApplicationWindow {
 
                 Rectangle {
                     id: libraryAlbumArt
-                    width: 64
-                    height: 64
+                    width: Qt.platform.os === "android" ? 48 : 64
+                    height: width
                     anchors.left: parent.left
-                    anchors.leftMargin: 20
+                    anchors.leftMargin: Qt.platform.os === "android" ? 16 : 20
                     anchors.top: unifiedProgressBar.bottom
-                    anchors.topMargin: 4
+                    anchors.topMargin: Qt.platform.os === "android" ? 2 : 4
                     visible: coverFlow.state === "libraryView"
                     color: themeViewBackgroundColor
                     radius: 4
@@ -904,11 +1014,12 @@ Kirigami.ApplicationWindow {
                     anchors.horizontalCenter: parent.horizontalCenter
                     anchors.top: unifiedProgressBar.bottom
                     anchors.bottom: parent.bottom
-                    spacing: 10 * controlScale
+                    spacing: Qt.platform.os === "android" ? 8 : 10 * controlScale
 
                     Button {
                         contentItem: MIcon { glyph: "shuffle"; breezeName: QueueManager.shuffle ? "media-playlist-shuffle" : "media-playlist-normal"; size: 26 * controlScale * fontScale; color: QueueManager.shuffle ? themeHighlightColor : themeTextColor }
                         flat: true
+                        visible: Qt.platform.os !== "android"
                         onClicked: QueueManager.setShuffle(!QueueManager.shuffle)
                         ToolTip.visible: hovered
                         ToolTip.text: QueueManager.shuffle ? qsTr("Disable shuffle") : qsTr("Enable shuffle")
@@ -916,6 +1027,8 @@ Kirigami.ApplicationWindow {
                     Button {
                         contentItem: MIcon { glyph: "skip_previous"; breezeName: "media-skip-backward"; size: 32 * controlScale * fontScale; color: themeTextColor }
                         flat: true
+                        Layout.preferredWidth: Qt.platform.os === "android" ? 40 : -1
+                        Layout.preferredHeight: Qt.platform.os === "android" ? 40 : -1
                         onClicked: MediaPlayerManager.previous()
                         ToolTip.visible: hovered
                         ToolTip.text: qsTr("Previous")
@@ -923,6 +1036,8 @@ Kirigami.ApplicationWindow {
                     Button {
                         contentItem: MIcon { glyph: MediaPlayerManager.state === MediaPlayerManager.Playing ? "pause" : "play_arrow"; breezeName: MediaPlayerManager.state === MediaPlayerManager.Playing ? "media-playback-pause" : "media-playback-start"; size: 48 * controlScale * fontScale; color: themeHighlightedTextColor }
                         background: Rectangle { anchors.centerIn: parent; width: Math.min(parent.width, parent.height); height: width; radius: width / 2; color: themeHighlightColor }
+                        Layout.preferredWidth: Qt.platform.os === "android" ? 52 : -1
+                        Layout.preferredHeight: Qt.platform.os === "android" ? 52 : -1
                         onClicked: MediaPlayerManager.state === MediaPlayerManager.Playing
                                    ? MediaPlayerManager.pause() : MediaPlayerManager.play()
                         ToolTip.visible: hovered
@@ -931,6 +1046,8 @@ Kirigami.ApplicationWindow {
                     Button {
                         contentItem: MIcon { glyph: "skip_next"; breezeName: "media-skip-forward"; size: 32 * controlScale * fontScale; color: themeTextColor }
                         flat: true
+                        Layout.preferredWidth: Qt.platform.os === "android" ? 40 : -1
+                        Layout.preferredHeight: Qt.platform.os === "android" ? 40 : -1
                         onClicked: MediaPlayerManager.next()
                         ToolTip.visible: hovered
                         ToolTip.text: qsTr("Next")
@@ -940,6 +1057,7 @@ Kirigami.ApplicationWindow {
                         contentItem: MIcon { glyph: mode === 2 ? "repeat_one" : "repeat"; breezeName: mode === 2 ? "media-playlist-repeat-song" : "media-playlist-repeat"; size: 26 * controlScale * fontScale; color: mode === 0 ? themeTextColor : themeHighlightColor }
                         opacity: mode === 0 ? 0.6 : 1
                         flat: true
+                        visible: Qt.platform.os !== "android"
                         onClicked: {
                             if (mode === 0) QueueManager.setLoopMode(1)
                             else if (mode === 1) QueueManager.setLoopMode(2)
@@ -953,10 +1071,11 @@ Kirigami.ApplicationWindow {
 
                 ColumnLayout {
                     anchors.right: parent.right
-                    anchors.rightMargin: 20
+                    anchors.rightMargin: Qt.platform.os === "android" ? 12 : 20
                     anchors.top: unifiedProgressBar.bottom
                     anchors.bottom: parent.bottom
-                    width: Math.min(200, parent.width * 0.25)
+                    width: Qt.platform.os === "android" ? Math.min(84, parent.width * 0.24)
+                                                       : Math.min(200, parent.width * 0.25)
                     spacing: 2
                     Text {
                         text: MediaPlayerManager.currentMetadata.title || nowPlayingTitle
