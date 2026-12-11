@@ -45,28 +45,17 @@ Kirigami.ApplicationWindow {
     Material.primary: themeHighlightColor
     Material.accent: themeHighlightColor
 
-    // Kirigami's own chrome (page header title, its menu button, drawer
-    // entries, dialogs) reads Kirigami.Theme rather than our explicit
-    // theme* colors. Without this the Kirigami style paints dark-on-dark
-    // header text and symbols on the phone's dark wallpaper palette.
-    Binding { target: Kirigami.Theme; property: "textColor"; value: window.themeTextColor; when: SystemTheme.available }
-    Binding { target: Kirigami.Theme; property: "disabledTextColor"; value: Qt.alpha(window.themeTextColor, 0.6); when: SystemTheme.available }
-    Binding { target: Kirigami.Theme; property: "backgroundColor"; value: window.themeBackgroundColor; when: SystemTheme.available }
-    Binding { target: Kirigami.Theme; property: "alternateBackgroundColor"; value: window.themeAlternateBackgroundColor; when: SystemTheme.available }
-    Binding { target: Kirigami.Theme; property: "highlightColor"; value: window.themeHighlightColor; when: SystemTheme.available }
-    Binding { target: Kirigami.Theme; property: "highlightedTextColor"; value: window.themeHighlightedTextColor; when: SystemTheme.available }
-    Binding { target: Kirigami.Theme; property: "activeBackgroundColor"; value: window.themeHighlightColor; when: SystemTheme.available }
-    Binding { target: Kirigami.Theme; property: "activeTextColor"; value: window.themeHighlightedTextColor; when: SystemTheme.available }
-    Binding { target: Kirigami.Theme; property: "buttonBackgroundColor"; value: window.themeButtonBackgroundColor; when: SystemTheme.available }
-    Binding { target: Kirigami.Theme; property: "buttonTextColor"; value: window.themeTextColor; when: SystemTheme.available }
-    Binding { target: Kirigami.Theme; property: "viewBackgroundColor"; value: window.themeViewBackgroundColor; when: SystemTheme.available }
-    Binding { target: Kirigami.Theme; property: "viewTextColor"; value: window.themeTextColor; when: SystemTheme.available }
-    Binding { target: Kirigami.Theme; property: "viewAlternateBackgroundColor"; value: window.themeAlternateBackgroundColor; when: SystemTheme.available }
-    Binding { target: Kirigami.Theme; property: "headerBackgroundColor"; value: window.themeBackgroundColor; when: SystemTheme.available }
-    Binding { target: Kirigami.Theme; property: "headerTextColor"; value: window.themeTextColor; when: SystemTheme.available }
-    Binding { target: Kirigami.Theme; property: "headerAlternateBackgroundColor"; value: window.themeViewBackgroundColor; when: SystemTheme.available }
-    Binding { target: Kirigami.Theme; property: "tooltipBackgroundColor"; value: window.themeViewBackgroundColor; when: SystemTheme.available }
-    Binding { target: Kirigami.Theme; property: "tooltipTextColor"; value: window.themeTextColor; when: SystemTheme.available }
+    // Kirigami's automatic mobile toolbar is hidden on Android: it paints its
+    // title/handle with its own Header color set (invisible over the wallpaper
+    // theme) but still reserves its height above every page. The pages use a
+    // custom title bar instead (see androidHeaderComponent below).
+    pageStack.globalToolBar.style: Qt.platform.os === "android" ? Kirigami.ApplicationHeaderStyle.None : Kirigami.ApplicationHeaderStyle.Auto
+
+    // NOTE: Kirigami.Theme cannot be overridden reliably from QML: the
+    // platform style definition re-applies its own (light) Material colors, so
+    // both the automatic header and the stock drawer entries ended up painting
+    // black-on-black over the wallpaper palette. All Android chrome below is
+    // therefore custom and uses the explicit theme* colors directly.
 
     readonly property int queueVisualizerTransitionDuration:
         debugBuild && visualizerView.settings.debugInstantQueueVisualizerTransition
@@ -608,30 +597,227 @@ Kirigami.ApplicationWindow {
         visible: scanProgressBar.visible
     }
 
+    // One entry of the Android drawer menu. Explicitly colored because
+    // Kirigami's own drawer items use the style theme (black text) and would
+    // disappear on the dark wallpaper background.
+    component AndroidDrawerEntry: ItemDelegate {
+        id: drawerEntry
+        required property string glyph
+        required property string breezeName
+        required property string labelText
+
+        implicitHeight: 52
+        leftPadding: 20
+        rightPadding: 20
+
+        contentItem: RowLayout {
+            spacing: 16
+            MIcon {
+                glyph: drawerEntry.glyph
+                breezeName: drawerEntry.breezeName
+                size: 24
+                color: window.themeTextColor
+            }
+            Label {
+                text: drawerEntry.labelText
+                color: window.themeTextColor
+                Layout.fillWidth: true
+                elide: Text.ElideRight
+            }
+        }
+    }
+
+    // === ANDROID TITLE BAR ===
+    // The phone header is custom: Kirigami's automatic mobile toolbar paints
+    // its title/icons from the style's Header color set (derived from the
+    // stock Material colors, not from our wallpaper palette), which left the
+    // title and the drawer handle invisible. This header also hosts the page
+    // actions as icon-only buttons next to the drawer and the app name.
+    Component {
+        id: androidHeaderComponent
+
+        Item {
+            id: androidHeader
+            readonly property real safeTop: SafeArea.margins.top
+            implicitHeight: 56 + safeTop
+            height: implicitHeight
+
+            Rectangle {
+                anchors.fill: parent
+                color: window.themeBackgroundColor
+            }
+
+            RowLayout {
+                anchors.fill: parent
+                anchors.topMargin: androidHeader.safeTop
+                anchors.leftMargin: 4
+                anchors.rightMargin: 4
+                spacing: 0
+
+                ToolButton {
+                    Layout.preferredWidth: 44
+                    Layout.preferredHeight: 44
+                    flat: true
+                    contentItem: MIcon { glyph: "menu"; breezeName: "application-menu"; size: 24; color: window.themeTextColor }
+                    onClicked: window.globalDrawer.open()
+                    ToolTip.visible: hovered
+                    ToolTip.text: qsTr("Open menu")
+                }
+
+                Label {
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    Layout.leftMargin: 6
+                    text: qsTr("Quester")
+                    color: window.themeTextColor
+                    font.pixelSize: 19 * fontScale
+                    font.bold: true
+                    elide: Text.ElideRight
+                    verticalAlignment: Text.AlignVCenter
+                }
+
+                // Library view modes (icon-only)
+                ToolButton {
+                    visible: coverFlow.state === "libraryView"
+                    Layout.preferredWidth: 38
+                    Layout.preferredHeight: 40
+                    flat: true
+                    contentItem: MIcon { glyph: "view_list"; breezeName: "view-media-track"; size: 22; color: coverFlow.viewMode === "tracks" ? window.themeHighlightColor : window.themeTextColor }
+                    onClicked: coverFlow.viewMode = "tracks"
+                    ToolTip.visible: hovered
+                    ToolTip.text: qsTr("Tracks view")
+                }
+                ToolButton {
+                    visible: coverFlow.state === "libraryView"
+                    Layout.preferredWidth: 38
+                    Layout.preferredHeight: 40
+                    flat: true
+                    contentItem: MIcon { glyph: "grid_view"; breezeName: "view-list-icons"; size: 22; color: coverFlow.viewMode === "grid" ? window.themeHighlightColor : window.themeTextColor }
+                    onClicked: coverFlow.viewMode = "grid"
+                    ToolTip.visible: hovered
+                    ToolTip.text: qsTr("Grid view")
+                }
+                ToolButton {
+                    visible: coverFlow.state === "libraryView"
+                    Layout.preferredWidth: 38
+                    Layout.preferredHeight: 40
+                    flat: true
+                    contentItem: MIcon { glyph: "group"; breezeName: "view-media-artist"; size: 22; color: coverFlow.viewMode === "artists" ? window.themeHighlightColor : window.themeTextColor }
+                    onClicked: coverFlow.viewMode = "artists"
+                    ToolTip.visible: hovered
+                    ToolTip.text: qsTr("Artists view")
+                }
+                ToolButton {
+                    visible: coverFlow.state === "libraryView"
+                    Layout.preferredWidth: 38
+                    Layout.preferredHeight: 40
+                    flat: true
+                    contentItem: MIcon { glyph: "search"; breezeName: "edit-find"; size: 22; color: coverFlow.libraryFilter !== "" ? window.themeHighlightColor : window.themeTextColor }
+                    onClicked: { mobileFilterField.text = coverFlow.libraryFilter; mobileFilterPopup.open() }
+                    ToolTip.visible: hovered
+                    ToolTip.text: qsTr("Filter library")
+                }
+
+                // Context actions that used to live in the page toolbar
+                ToolButton {
+                    visible: coverFlow.state === "queueView" || coverFlow.state === "visualizerView"
+                    Layout.preferredWidth: 38
+                    Layout.preferredHeight: 40
+                    flat: true
+                    contentItem: MIcon { glyph: "playlist_play"; breezeName: "playlist-editor"; size: 22; color: window.themeTextColor }
+                    onClicked: coverFlow.openPlaylists()
+                    ToolTip.visible: hovered
+                    ToolTip.text: qsTr("Playlists")
+                }
+                ToolButton {
+                    visible: coverFlow.state === "playlistsView"
+                    Layout.preferredWidth: 38
+                    Layout.preferredHeight: 40
+                    flat: true
+                    contentItem: MIcon { glyph: "arrow_back"; breezeName: "go-previous"; size: 22; color: window.themeTextColor }
+                    onClicked: coverFlow.state = coverFlow.playlistReturnView
+                    ToolTip.visible: hovered
+                    ToolTip.text: qsTr("Back")
+                }
+            }
+        }
+    }
+
     // === GLOBAL DRAWER ===
     globalDrawer: Kirigami.GlobalDrawer {
-        isMenu: true
-        // Kirigami's default page/drawer background is light on Android —
-        // force the themed colors so nothing renders pure white.
+        // Kirigami >= 6.21 turns a "menu" drawer into a menu mode that
+        // disables the drawer and renders stock entries with the style's
+        // light-theme colors (invisible here). Android keeps a regular drawer
+        // with explicit, wallpaper-themed entries.
+        isMenu: Qt.platform.os !== "android"
+        handleVisible: false
         background: Rectangle { color: themeViewBackgroundColor }
+
+        // Desktop entries. On Android these are hidden: the same actions are
+        // rendered by the custom topContent list below with explicit colors.
         actions: [
-            // On Android the page actions (rendered by Kirigami as a bottom
-            // Material action toolbar — stock indigo, eating the player
-            // footer) are hidden; expose them here instead.
-            Kirigami.Action { text: qsTr("Tracks View"); icon.name: "view-media-track"; visible: Qt.platform.os === "android" && coverFlow.state === "libraryView"; checked: coverFlow.viewMode === "tracks"; onTriggered: coverFlow.viewMode = "tracks" },
-            Kirigami.Action { text: qsTr("Grid View"); icon.name: "view-list-icons"; visible: Qt.platform.os === "android" && coverFlow.state === "libraryView"; checked: coverFlow.viewMode === "grid"; onTriggered: coverFlow.viewMode = "grid" },
-            Kirigami.Action { text: qsTr("Artists View"); icon.name: "view-media-artist"; visible: Qt.platform.os === "android" && coverFlow.state === "libraryView"; checked: coverFlow.viewMode === "artists"; onTriggered: coverFlow.viewMode = "artists" },
-            Kirigami.Action { text: qsTr("Filter Library"); icon.name: "edit-find"; visible: Qt.platform.os === "android" && coverFlow.state === "libraryView"; onTriggered: { mobileFilterField.text = coverFlow.libraryFilter; mobileFilterPopup.open() } },
-            Kirigami.Action { icon.name: "view-refresh"; text: qsTr("Refresh Library"); onTriggered: libraryScanner.rescanAll() },
-            Kirigami.Action { icon.name: "document-open-folder"; text: qsTr("Library"); onTriggered: coverFlow.state = "libraryView" },
-            Kirigami.Action { icon.name: "media-optical-audio"; text: qsTr("Album Roulette"); onTriggered: spinAlbumRoulette() },
-            Kirigami.Action { icon.name: "view-statistics"; text: qsTr("Wrapped"); onTriggered: coverFlow.state = "wrappedView" },
-            Kirigami.Action { icon.name: "playlist-editor"; text: qsTr("Playlists"); visible: Qt.platform.os === "android" && (coverFlow.state === "queueView" || coverFlow.state === "visualizerView"); onTriggered: coverFlow.openPlaylists() },
-            Kirigami.Action { icon.name: "go-previous"; text: qsTr("Back"); visible: Qt.platform.os === "android" && coverFlow.state === "playlistsView"; onTriggered: coverFlow.state = coverFlow.playlistReturnView },
-            // The phone footer is too narrow for shuffle/repeat buttons
-            Kirigami.Action { icon.name: "media-playlist-shuffle"; text: QueueManager.shuffle ? qsTr("Shuffle: On") : qsTr("Shuffle: Off"); visible: Qt.platform.os === "android"; onTriggered: QueueManager.setShuffle(!QueueManager.shuffle) },
-            Kirigami.Action { icon.name: QueueManager.loopMode === 2 ? "media-playlist-repeat-song" : "media-playlist-repeat"; text: QueueManager.loopMode === 0 ? qsTr("Repeat: Off") : (QueueManager.loopMode === 1 ? qsTr("Repeat: All") : qsTr("Repeat: One")); visible: Qt.platform.os === "android"; onTriggered: { if (QueueManager.loopMode === 0) QueueManager.setLoopMode(1); else if (QueueManager.loopMode === 1) QueueManager.setLoopMode(2); else QueueManager.setLoopMode(0) } },
-            Kirigami.Action { icon.name: "configure"; text: qsTr("Settings"); onTriggered: coverFlow.state = "settingsView" }
+            Kirigami.Action { icon.name: "view-refresh"; text: qsTr("Refresh Library"); visible: Qt.platform.os !== "android"; onTriggered: libraryScanner.rescanAll() },
+            Kirigami.Action { icon.name: "document-open-folder"; text: qsTr("Library"); visible: Qt.platform.os !== "android"; onTriggered: coverFlow.state = "libraryView" },
+            Kirigami.Action { icon.name: "media-optical-audio"; text: qsTr("Album Roulette"); visible: Qt.platform.os !== "android"; onTriggered: spinAlbumRoulette() },
+            Kirigami.Action { icon.name: "view-statistics"; text: qsTr("Wrapped"); visible: Qt.platform.os !== "android"; onTriggered: coverFlow.state = "wrappedView" },
+            Kirigami.Action { icon.name: "configure"; text: qsTr("Settings"); visible: Qt.platform.os !== "android"; onTriggered: coverFlow.state = "settingsView" }
+        ]
+
+        topContent: [
+            ColumnLayout {
+                visible: Qt.platform.os === "android"
+                spacing: 0
+                Layout.fillWidth: true
+
+                AndroidDrawerEntry {
+                    glyph: "refresh"
+                    breezeName: "view-refresh"
+                    labelText: qsTr("Refresh Library")
+                    onClicked: { window.globalDrawer.close(); libraryScanner.rescanAll() }
+                }
+                AndroidDrawerEntry {
+                    glyph: "library_music"
+                    breezeName: "document-open-folder"
+                    labelText: qsTr("Library")
+                    onClicked: { window.globalDrawer.close(); coverFlow.state = "libraryView" }
+                }
+                AndroidDrawerEntry {
+                    glyph: "album"
+                    breezeName: "media-optical-audio"
+                    labelText: qsTr("Album Roulette")
+                    onClicked: { window.globalDrawer.close(); spinAlbumRoulette() }
+                }
+                AndroidDrawerEntry {
+                    glyph: "bar_chart"
+                    breezeName: "view-statistics"
+                    labelText: qsTr("Wrapped")
+                    onClicked: { window.globalDrawer.close(); coverFlow.state = "wrappedView" }
+                }
+                // The phone footer is too narrow for shuffle/repeat buttons
+                AndroidDrawerEntry {
+                    glyph: "shuffle"
+                    breezeName: "media-playlist-shuffle"
+                    labelText: QueueManager.shuffle ? qsTr("Shuffle: On") : qsTr("Shuffle: Off")
+                    onClicked: { window.globalDrawer.close(); QueueManager.setShuffle(!QueueManager.shuffle) }
+                }
+                AndroidDrawerEntry {
+                    glyph: QueueManager.loopMode === 2 ? "repeat_one" : "repeat"
+                    breezeName: QueueManager.loopMode === 2 ? "media-playlist-repeat-song" : "media-playlist-repeat"
+                    labelText: QueueManager.loopMode === 0 ? qsTr("Repeat: Off") : (QueueManager.loopMode === 1 ? qsTr("Repeat: All") : qsTr("Repeat: One"))
+                    onClicked: {
+                        window.globalDrawer.close()
+                        if (QueueManager.loopMode === 0) QueueManager.setLoopMode(1)
+                        else if (QueueManager.loopMode === 1) QueueManager.setLoopMode(2)
+                        else QueueManager.setLoopMode(0)
+                    }
+                }
+                AndroidDrawerEntry {
+                    glyph: "settings"
+                    breezeName: "configure"
+                    labelText: qsTr("Settings")
+                    onClicked: { window.globalDrawer.close(); coverFlow.state = "settingsView" }
+                }
+            }
         ]
     }
 
@@ -675,15 +861,32 @@ Kirigami.ApplicationWindow {
         background: Rectangle { color: themeBackgroundColor }
         property alias coverFlow: coverFlow
 
+        // The Android title bar already reserves the status bar inset; drop
+        // the page's top padding so the content starts right below it.
+        topPadding: Qt.platform.os === "android" ? 0 : padding + SafeArea.margins.top
+
         function goToVisualizer() {
             coverFlow.state = "visualizerView"
         }
 
         title: qsTr("Quester")
-        // Kirigami renders Page.actions as a Material bottom action bar on
-        // mobile with a 48dp minimum height even when empty — it steals room
-        // from the player footer. On Android the same actions live in the
-        // global drawer and the page action list stays empty.
+
+        // On Android replace Kirigami's automatic mobile header. Its title
+        // and drawer handle take their colors from the style's own Material
+        // palette and rendered invisible over the wallpaper background; the
+        // custom header above also hosts the page actions as icon-only
+        // buttons next to the drawer and the app name.
+        globalToolBarStyle: Qt.platform.os === "android" ? Kirigami.ApplicationHeaderStyle.None : Kirigami.ApplicationHeaderStyle.ToolBar
+        header: Loader {
+            active: Qt.platform.os === "android"
+            sourceComponent: androidHeaderComponent
+            height: item ? item.implicitHeight : 0
+        }
+
+        // Kirigami renders Page.actions in the desktop header toolbar; on
+        // Android they are icon-only buttons in the custom title bar and the
+        // page action list stays empty (a non-empty list would also add the
+        // Material bottom action bar on mobile).
         property list<Kirigami.Action> desktopActions: [
             Kirigami.Action { text: qsTr("Tracks View"); icon.name: "view-media-track"; visible: Qt.platform.os !== "android" && coverFlow.state === "libraryView"; checked: coverFlow.viewMode === "tracks"; onTriggered: coverFlow.viewMode = "tracks" },
             Kirigami.Action { text: qsTr("Grid View"); icon.name: "view-list-icons"; visible: Qt.platform.os !== "android" && coverFlow.state === "libraryView"; checked: coverFlow.viewMode === "grid"; onTriggered: coverFlow.viewMode = "grid" },
@@ -906,8 +1109,12 @@ Kirigami.ApplicationWindow {
                             ToolTip.text: qsTr("Next")
                         }
                         Button {
+                            id: repeatButton
                             property int mode: QueueManager.loopMode
-                            contentItem: MIcon { glyph: mode === 2 ? "repeat_one" : "repeat"; breezeName: mode === 1 ? "media-playlist-repeat" : (mode === 2 ? "media-playlist-repeat-song" : "media-playlist-repeat"); size: 20 * fontScale; color: mode === 0 ? themeTextColor : themeHighlightColor }
+                            // The MIcon is a separate component scope: it cannot
+                            // see the Button's `mode` property, so resolve the
+                            // icon through the button id.
+                            contentItem: MIcon { glyph: repeatButton.mode === 2 ? "repeat_one" : "repeat"; breezeName: repeatButton.mode === 1 ? "media-playlist-repeat" : (repeatButton.mode === 2 ? "media-playlist-repeat-song" : "media-playlist-repeat"); size: 20 * fontScale; color: repeatButton.mode === 0 ? themeTextColor : themeHighlightColor }
                             opacity: mode === 0 ? 0.6 : 1
                             flat: true
                             visible: Qt.platform.os !== "android"
@@ -1064,8 +1271,11 @@ Kirigami.ApplicationWindow {
                         ToolTip.text: qsTr("Next")
                     }
                     Button {
+                        id: unifiedRepeatButton
                         property int mode: QueueManager.loopMode
-                        contentItem: MIcon { glyph: mode === 2 ? "repeat_one" : "repeat"; breezeName: mode === 2 ? "media-playlist-repeat-song" : "media-playlist-repeat"; size: 26 * controlScale * fontScale; color: mode === 0 ? themeTextColor : themeHighlightColor }
+                        // Same scope rule as the compact footer: the MIcon
+                        // cannot see the Button's `mode` without an id.
+                        contentItem: MIcon { glyph: unifiedRepeatButton.mode === 2 ? "repeat_one" : "repeat"; breezeName: unifiedRepeatButton.mode === 2 ? "media-playlist-repeat-song" : "media-playlist-repeat"; size: 26 * controlScale * fontScale; color: unifiedRepeatButton.mode === 0 ? themeTextColor : themeHighlightColor }
                         opacity: mode === 0 ? 0.6 : 1
                         flat: true
                         visible: Qt.platform.os !== "android"
