@@ -47,8 +47,9 @@ public final class QuesterVisualizer {
         if (sVisualizer != null)
             return true;
 
+        Visualizer visualizer = null;
         try {
-            final Visualizer visualizer = new Visualizer(0);
+            visualizer = new Visualizer(0);
             final int[] range = Visualizer.getCaptureSizeRange();
             int size = Math.min(range[1], 1024);
             if (size < range[0])
@@ -64,11 +65,17 @@ public final class QuesterVisualizer {
                 public void onFftDataCapture(Visualizer vis, byte[] fft, int rate) {
                     // The API reports rate in milliHertz (44100000 for 44.1 kHz);
                     // the FFT-to-bars mapping works in Hz.
-                    nativeFft(fft, rate / 1000);
+                    try {
+                        nativeFft(fft, rate / 1000);
+                    } catch (Throwable ignored) {
+                        // Native registration may have failed; a probe must not
+                        // crash the audio-effect thread.
+                    }
                 }
             }, Visualizer.getMaxCaptureRate(), false, true);
             if (visualizer.setEnabled(true) != Visualizer.SUCCESS) {
                 visualizer.release();
+                visualizer = null;
                 Log.e(TAG, "setEnabled(true) failed");
                 return false;
             }
@@ -78,6 +85,15 @@ public final class QuesterVisualizer {
             return true;
         } catch (Throwable t) {
             Log.e(TAG, "start failed", t);
+            // setCaptureSize/setDataCaptureListener can throw before the effect
+            // is reachable through sVisualizer; release it here or it leaks.
+            if (visualizer != null && sVisualizer != visualizer) {
+                try {
+                    visualizer.release();
+                } catch (Throwable ignored) {
+                    // Best effort.
+                }
+            }
             return false;
         }
     }

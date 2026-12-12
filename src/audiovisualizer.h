@@ -48,8 +48,9 @@ public:
 signals:
     void dataReady(const QByteArray &data);
     void error(const QString &errorString);
-    // Android output-mix FFT frame: capture-size bytes, and the sampling
-    // rate reported by android.media.audiofx.Visualizer.
+    // Android output-mix FFT frame: capture-size bytes, and the sampling rate
+    // in Hz. android.media.audiofx.Visualizer reports milliHertz, so
+    // QuesterVisualizer.java converts before calling native.
     void fftReady(const QByteArray &fft, int sampleRate);
 };
 

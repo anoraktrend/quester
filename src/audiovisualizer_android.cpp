@@ -8,6 +8,7 @@
 #include <QJniObject>
 #include <QMetaObject>
 #include <QPointer>
+#include <utility>
 
 namespace {
 
@@ -28,6 +29,17 @@ void clearException(const char *what)
     }
 }
 
+// Same check for a JNIEnv handed to a native method (the audio-effect thread).
+// Returns true when an exception was pending and has been cleared.
+bool clearException(JNIEnv *env, const char *what)
+{
+    if (!env || !env->ExceptionCheck())
+        return false;
+    env->ExceptionClear();
+    qWarning("quester: JNI exception while doing %s — ignored", what);
+    return true;
+}
+
 // Called on the audio-effect thread. Copy the frame, then hand it to the Qt
 // thread through the input object's context (Qt drops the functor if the
 // input has already been destroyed).
@@ -37,10 +49,12 @@ void onFftNative(JNIEnv *env, jclass, jbyteArray fft, jint sampleRate)
     if (!input || !fft)
         return;
     const jsize length = env->GetArrayLength(fft);
-    if (length <= 0)
+    if (clearException(env, "GetArrayLength") || length <= 0)
         return;
     QByteArray data(static_cast<int>(length), Qt::Uninitialized);
     env->GetByteArrayRegion(fft, 0, length, reinterpret_cast<jbyte *>(data.data()));
+    if (clearException(env, "GetByteArrayRegion"))
+        return;
     QMetaObject::invokeMethod(
         input,
         [input, data = std::move(data), sampleRate]() {
@@ -54,7 +68,6 @@ void registerNatives()
     static bool done = false;
     if (done)
         return;
-    done = true;
     QJniEnvironment env;
     jclass cls = env->FindClass("org/qtproject/example/quester/QuesterVisualizer");
     if (!cls) {
@@ -64,8 +77,13 @@ void registerNatives()
     static const JNINativeMethod methods[] = {
         {"nativeFft", "([BI)V", reinterpret_cast<void *>(&onFftNative)},
     };
-    if (env->RegisterNatives(cls, methods, 1) != JNI_OK)
+    if (env->RegisterNatives(cls, methods, 1) != JNI_OK) {
         clearException("RegisterNatives QuesterVisualizer");
+    } else {
+        // Only latch success: a failed registration is retried by the next
+        // start() instead of leaving nativeFft unbound for the process.
+        done = true;
+    }
     env->DeleteLocalRef(cls);
 }
 
