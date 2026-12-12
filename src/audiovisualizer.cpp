@@ -884,6 +884,9 @@ void AudioVisualizer::start()
     m_buffer.clear();
     m_smoothBuffer.assign(m_numBars, 0.0);
 
+#ifdef Q_OS_ANDROID
+    m_input = new AndroidVisualizerInput(this);
+#else
     QSettings settings(QStringLiteral("Quester"), QStringLiteral("Quester"));
 
     // Prioritize raw FIFO input if the user configured one
@@ -905,6 +908,7 @@ void AudioVisualizer::start()
         m_input = new PulseAudioInput(this);
 #endif
     }
+#endif
 
     if (!m_input) {
         qWarning() << "No suitable audio input created for this platform/configuration.";
@@ -917,6 +921,8 @@ void AudioVisualizer::start()
             &AudioVisualizer::onDataReady,
             Qt::QueuedConnection);
     connect(m_input, &AudioInput::error, this, &AudioVisualizer::onPulseError);
+    connect(m_input, &AudioInput::fftReady, this, &AudioVisualizer::onFftReady,
+            Qt::QueuedConnection);
 
     m_input->start();
 
@@ -1076,6 +1082,27 @@ void AudioVisualizer::onDataReady(const QByteArray &data)
         // Remove the processed frame from the buffer
         m_buffer.remove(0, requiredBytes);
     }
+}
+
+void AudioVisualizer::onFftReady(const QByteArray &fft, int sampleRate)
+{
+#ifdef Q_OS_ANDROID
+    static int frames = 0;
+    int peak = 0;
+    for (const char c : fft) {
+        peak = std::max(peak, std::abs(static_cast<int>(static_cast<signed char>(c))));
+    }
+    ++frames;
+    // ~20 frames/s: one line per second, enough to judge the probe without
+    // flooding logcat.
+    if (frames % 20 == 0) {
+        qInfo("QuesterViz: frames=%d size=%d rate=%d peak=%d",
+              frames, static_cast<int>(fft.size()), sampleRate, peak);
+    }
+#else
+    Q_UNUSED(fft);
+    Q_UNUSED(sampleRate);
+#endif
 }
 
 void AudioVisualizer::onPulseError(const QString &errorString)

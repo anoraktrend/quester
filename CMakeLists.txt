@@ -274,7 +274,9 @@ qt_add_executable(quester
 # System theme source: JNI reader of the phone's wallpaper/night mode on
 # Android, a stub everywhere else.
 if(ANDROID)
-    target_sources(quester PRIVATE src/theming/systemtheme_android.cpp)
+    target_sources(quester PRIVATE
+        src/theming/systemtheme_android.cpp
+        src/audiovisualizer_android.cpp)
     # Breeze icon theme + Material Symbols font ship as APK assets under
     # android/assets (androiddeployqt copies package-source assets/ into the
     # APK). The breeze tree is extracted from the committed tarball so the

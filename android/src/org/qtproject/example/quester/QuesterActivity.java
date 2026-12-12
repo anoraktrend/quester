@@ -35,4 +35,11 @@ public class QuesterActivity extends QtActivity {
                 "QT_ANDROID_DISABLE_ACCESSIBILITY="
                         + android.system.Os.getenv("QT_ANDROID_DISABLE_ACCESSIBILITY"));
     }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions,
+                                           int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        QuesterVisualizer.onPermissionResult(requestCode, grantResults);
+    }
 }

@@ -48,6 +48,9 @@ public:
 signals:
     void dataReady(const QByteArray &data);
     void error(const QString &errorString);
+    // Android output-mix FFT frame: capture-size bytes, and the sampling
+    // rate reported by android.media.audiofx.Visualizer.
+    void fftReady(const QByteArray &fft, int sampleRate);
 };
 
 #if !defined(__APPLE__) && !defined(__ANDROID__)
@@ -153,6 +156,22 @@ private:
     int m_cancelReadFd = -1;
 };
 
+#ifdef Q_OS_ANDROID
+class AndroidVisualizerInput : public AudioInput
+{
+    Q_OBJECT
+public:
+    explicit AndroidVisualizerInput(QObject *parent = nullptr);
+    ~AndroidVisualizerInput() override;
+    AndroidVisualizerInput(const AndroidVisualizerInput &) = delete;
+    auto operator=(const AndroidVisualizerInput &) -> AndroidVisualizerInput & = delete;
+    AndroidVisualizerInput(AndroidVisualizerInput &&) = delete;
+    auto operator=(AndroidVisualizerInput &&) -> AndroidVisualizerInput & = delete;
+    void start() override;
+    void stop() override;
+};
+#endif
+
 #ifdef __APPLE__
 class CoreAudioInput : public AudioInput
 {
@@ -233,6 +252,7 @@ public slots:
 
 private slots:
     void onDataReady(const QByteArray &data);
+    void onFftReady(const QByteArray &fft, int sampleRate);
     void onPulseError(const QString &errorString);
     void performDecay();
 
