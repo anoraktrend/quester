@@ -254,6 +254,8 @@ qt_add_executable(quester
     src/main.cpp
     src/audiovisualizer.cpp
     src/audiovisualizer.h
+    src/audiovisualizer_fft.cpp
+    src/audiovisualizer_fft.h
     src/statistics.cpp
     src/statistics.h
     src/models/qtrackmodel.cpp

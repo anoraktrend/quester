@@ -33,3 +33,10 @@ add_executable(test_materialpalette test_materialpalette.cpp
 target_link_libraries(test_materialpalette PRIVATE Qt6::Test Qt6::Gui)
 target_include_directories(test_materialpalette PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
 add_test(NAME test_materialpalette COMMAND test_materialpalette)
+
+# Android Visualizer FFT decode / bar mapping — pure C++, testable on desktop.
+add_executable(test_visualizerfft test_visualizerfft.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/../src/audiovisualizer_fft.cpp)
+target_link_libraries(test_visualizerfft PRIVATE Qt6::Test)
+target_include_directories(test_visualizerfft PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+add_test(NAME test_visualizerfft COMMAND test_visualizerfft)
