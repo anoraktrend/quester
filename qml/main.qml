@@ -220,7 +220,9 @@ Kirigami.ApplicationWindow {
 
             var targetPoint = targetImage.mapToItem(window.contentItem, 0, 0)
             var targetEnd = targetImage.mapToItem(window.contentItem, targetImage.width, targetImage.height)
-            var finalFlowY = Math.max(16, (queueListView.height - queueTrackFlow.height) / 2)
+            var finalFlowY = Qt.platform.os === "android"
+                ? Math.max(16, queueListView.height - queueTrackFlow.seatedOffset)
+                : Math.max(16, (queueListView.height - queueTrackFlow.height) / 2)
 
             albumArtTransition.targetImage = targetImage
             targetImage.opacity = 0
@@ -1884,8 +1886,25 @@ Kirigami.ApplicationWindow {
                 PathView {
                     id: queueTrackFlow
                     anchors.horizontalCenter: parent.horizontalCenter
-                    y: coverFlow.state === "visualizerView"
-                       ? Math.max(16, (parent.height - height) / 2) : 16
+                    // Distance from this flow's top to the bottom of the
+                    // centre cover (170 px delegate scaled 1.2x around the
+                    // path's mid y of 105). Used to seat the flow on the
+                    // bottom edge or on the queue panel without a gap.
+                    readonly property real seatedOffset: 105 + (170 * 1.2) / 2
+                    // On Android keep the covers out of the middle of the
+                    // screen: sit at the bottom of the content area, or
+                    // directly on top of the queue panel when it is shown.
+                    // Desktop keeps the previous top/centred placement.
+                    y: {
+                        if (Qt.platform.os !== "android")
+                            return coverFlow.state === "visualizerView"
+                                   ? Math.max(16, (parent.height - height) / 2) : 16
+                        if (coverFlow.state === "queueView")
+                            return Math.max(16, parent.height - queueTracksPanel.height - seatedOffset)
+                        if (coverFlow.state === "visualizerView")
+                            return Math.max(16, parent.height - seatedOffset)
+                        return 16
+                    }
                     width: parent.width
                     height: 230
                     model: queueListView.tracks.length
