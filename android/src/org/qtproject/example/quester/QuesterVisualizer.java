@@ -62,7 +62,9 @@ public final class QuesterVisualizer {
 
                 @Override
                 public void onFftDataCapture(Visualizer vis, byte[] fft, int rate) {
-                    nativeFft(fft, rate);
+                    // The API reports rate in milliHertz (44100000 for 44.1 kHz);
+                    // the FFT-to-bars mapping works in Hz.
+                    nativeFft(fft, rate / 1000);
                 }
             }, Visualizer.getMaxCaptureRate(), false, true);
             if (visualizer.setEnabled(true) != Visualizer.SUCCESS) {
@@ -72,7 +74,7 @@ public final class QuesterVisualizer {
             }
             sVisualizer = visualizer;
             Log.i(TAG, "started captureSize=" + visualizer.getCaptureSize()
-                    + " samplingRate=" + visualizer.getSamplingRate());
+                    + " samplingRate=" + visualizer.getSamplingRate() / 1000 + " Hz");
             return true;
         } catch (Throwable t) {
             Log.e(TAG, "start failed", t);
