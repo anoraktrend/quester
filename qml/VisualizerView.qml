@@ -63,6 +63,16 @@ Item {
             _scheduleViewportUpdate(width, height);
         }
     }
+    function _updateThemeColors() {
+        if (SystemTheme.available) {
+            AudioVisualizer.updateSystemColors(SystemTheme.highlightColor,
+                                               SystemTheme.textColor)
+        } else {
+            AudioVisualizer.updateSystemColors(Kirigami.Theme.highlightColor,
+                                               Kirigami.Theme.textColor)
+        }
+    }
+
     Component.onCompleted: {
         // Starting directly in visualizer view (--view visualizer) never
         // triggers onVisibleChanged, so start when created visible
@@ -84,7 +94,7 @@ Item {
         if (finalHeight > 0)
             AudioVisualizer.height = finalHeight;
 
-        AudioVisualizer.updateSystemColors(Kirigami.Theme.highlightColor, Kirigami.Theme.textColor);
+        root._updateThemeColors();
         
         // Pass settings to C++ backend
         AudioVisualizer.visualizerBarSize = visualizerSettings.visualizerBarSize;
@@ -115,6 +125,27 @@ Item {
             AudioVisualizer.start();
         } else {
             AudioVisualizer.stop();
+        }
+    }
+
+    Connections {
+        target: SystemTheme
+        enabled: SystemTheme.available
+        function onPaletteChanged() {
+            root._updateThemeColors()
+        }
+    }
+
+    Connections {
+        target: Qt.application
+        enabled: Qt.platform.os === "android"
+        function onStateChanged() {
+            if (Qt.application.state === Qt.ApplicationActive) {
+                if (root.visible)
+                    AudioVisualizer.start()
+            } else if (root.visible) {
+                AudioVisualizer.stop()
+            }
         }
     }
 
