@@ -1,4 +1,5 @@
 #include "audiovisualizer.h"
+#include "audiovisualizer_fft.h"
 #include <algorithm>
 #include <cmath>
 #include <QCoreApplication>
@@ -38,6 +39,10 @@ constexpr double SMOOTHING_ATTACK = 0.4;
 constexpr double SMOOTHING_DECAY = 0.85;
 constexpr double DECAY_FACTOR = 0.75;
 constexpr double MIN_SIGNAL_THRESHOLD = 0.001;
+// Android's Visualizer reports 8-bit FFT magnitudes. Scale them into roughly
+// the same range as the desktop Gist magnitudes so the shared AGC behaves.
+// Tune only this value if the probe shows bars that are far too small/large.
+constexpr double ANDROID_FFT_GAIN = 4.0;
 
 template<class T>
 [[nodiscard]] auto max(const T &a, const T &b) -> T
@@ -974,8 +979,6 @@ void AudioVisualizer::processFrame(const QByteArray &frameData)
         m_bars.resize(m_numBars);
     }
 
-    double currentFrameMax = 0.0;
-
     int leftBarsCount = m_numBars / 2;
     int rightBarsCount = m_numBars - leftBarsCount;
 
@@ -1003,14 +1006,19 @@ void AudioVisualizer::processFrame(const QByteArray &frameData)
                 maxMag *= m_logScaleFactors[i];
             }
 
-            if (maxMag > currentFrameMax) {
-                currentFrameMax = maxMag;
-            }
-
             int targetIdx = reverse ? (offset + barCount - 1 - i) : (offset + i);
             m_bars[targetIdx] = maxMag;
         }
     }
+
+    shapeBars();
+}
+
+void AudioVisualizer::shapeBars()
+{
+    double currentFrameMax = 0.0;
+    for (const double value : m_bars)
+        currentFrameMax = std::max(currentFrameMax, value);
 
     // Dynamic scaling (AGC)
     m_maxPeak *= PEAK_DECAY_RATE; // Slow decay
@@ -1086,23 +1094,32 @@ void AudioVisualizer::onDataReady(const QByteArray &data)
 
 void AudioVisualizer::onFftReady(const QByteArray &fft, int sampleRate)
 {
+    if (!m_active || fft.size() < 8 || sampleRate <= 0 || m_numBars <= 0)
+        return;
+
+    const QVector<double> values =
+        QuesterViz::barValuesFromFft(fft, sampleRate, m_numBars);
+    if (values.size() != m_numBars)
+        return;
+
+    m_bars.assign(values.begin(), values.end());
+    for (double &value : m_bars)
+        value *= ANDROID_FFT_GAIN;
+
 #ifdef Q_OS_ANDROID
     static int frames = 0;
-    int peak = 0;
-    for (const char c : fft) {
-        peak = std::max(peak, std::abs(static_cast<int>(static_cast<signed char>(c))));
+    if (++frames % 20 == 0) {
+        int peak = 0;
+        for (const char c : fft) {
+            peak = std::max(peak, std::abs(static_cast<int>(static_cast<signed char>(c))));
+        }
+        const double barMax = *std::max_element(m_bars.begin(), m_bars.end());
+        qDebug("QuesterViz: frames=%d rate=%d peak=%d barMax=%.2f",
+               frames, sampleRate, peak, barMax);
     }
-    ++frames;
-    // ~20 frames/s: one line per second, enough to judge the probe without
-    // flooding logcat.
-    if (frames % 20 == 0) {
-        qInfo("QuesterViz: frames=%d size=%d rate=%d peak=%d",
-              frames, static_cast<int>(fft.size()), sampleRate, peak);
-    }
-#else
-    Q_UNUSED(fft);
-    Q_UNUSED(sampleRate);
 #endif
+
+    shapeBars();
 }
 
 void AudioVisualizer::onPulseError(const QString &errorString)

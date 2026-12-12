@@ -277,6 +277,9 @@ signals:
 private:
     void processFrame(const QByteArray &frameData);
     void pcmToMono(const QByteArray &frameData, std::vector<double> &monoFrame);
+    // Shared shaping tail for both PCM (Gist) and Android FFT frames:
+    // AGC -> height -> monstercat -> smoothing -> magnitudesChanged.
+    void shapeBars();
     // Gist audio analysis instance
     std::unique_ptr<Gist<double>> m_gist;
 
