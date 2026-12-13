@@ -131,6 +131,11 @@ MaterialScheme materialSchemeFromSeed(const QColor &seed, bool dark)
     scheme.background = materialTone(seed, surfaceTone, 0.0, neutralChroma);
     scheme.surface = scheme.background;
     scheme.surfaceVariant = materialTone(seed, surfaceVariantTone, 0.0, neutralVariantChroma);
+    // Material 3 places cards on a surface container a step above the page
+    // background (tone 12 in the dark scheme, 94 in the light one). The gap is
+    // small on purpose; it only has to separate the card edge from the page
+    // without turning into a second background.
+    scheme.surfaceContainer = materialTone(seed, dark ? 0.12 : 0.94, 0.0, neutralChroma);
     scheme.onBackground = materialTone(seed, onSurfaceTone, 0.0, neutralChroma);
     scheme.onSurface = scheme.onBackground;
     scheme.outline = materialTone(seed, outlineTone, 0.0, neutralVariantChroma);

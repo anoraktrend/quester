@@ -9,6 +9,7 @@ Kirigami.FormLayout {
 
     ComboBox {
         Kirigami.FormData.label: qsTr("Shuffle algorithm:")
+        Layout.fillWidth: true
         model: [
             qsTr("Spotify-style dither"),
             qsTr("Pure random"),

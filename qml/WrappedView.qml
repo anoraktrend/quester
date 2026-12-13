@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Controls.Material
 import QtQuick.Layouts
 import net.helltop.quester 1.0
 import org.kde.kirigami as Kirigami
@@ -7,7 +8,52 @@ import org.kde.kirigami as Kirigami
 Kirigami.ScrollablePage {
     id: root
 
-    background: Rectangle { color: Qt.rgba(0, 0, 0, 0.55) }
+    // Same rule as the settings view: Kirigami chrome (Heading) paints from
+    // Kirigami.Theme, which on Android is Kirigami's stock fallback palette —
+    // never the wallpaper's Material You colors — and hardcoded whites only
+    // work on dark wallpapers. Use the window's SystemTheme-derived palette
+    // (see main.qml) for surfaces and text instead.
+    readonly property var appWindow: Kirigami.ApplicationWindow.window
+    readonly property color textColor: root.appWindow ? root.appWindow.themeTextColor
+                                                      : Kirigami.Theme.textColor
+    readonly property color fadedTextColor: root.appWindow
+        ? Qt.rgba(root.appWindow.themeTextColor.r,
+                  root.appWindow.themeTextColor.g,
+                  root.appWindow.themeTextColor.b, 0.6)
+        : Kirigami.Theme.textColor
+
+    // See SettingsView.qml: Kirigami's Material theme definition derives the
+    // Material attached properties from these colors when it syncs a page.
+    // Without the override that sync uses Kirigami's light fallback palette,
+    // leaving the view's stock buttons/fields unstyled for the dark wallpaper.
+    // `inherit: false` makes this item own the theme data so the overrides
+    // reach the whole subtree.
+    Kirigami.Theme.inherit: false
+    Kirigami.Theme.backgroundColor: root.appWindow ? root.appWindow.themeBackgroundColor : "#1a1a1a"
+    Kirigami.Theme.alternateBackgroundColor: root.appWindow ? root.appWindow.themeAlternateBackgroundColor : "#333333"
+    Kirigami.Theme.textColor: root.appWindow ? root.appWindow.themeTextColor : "#ffffff"
+    Kirigami.Theme.highlightColor: root.appWindow ? root.appWindow.themeHighlightColor : "#0078d4"
+    Kirigami.Theme.highlightedTextColor: root.appWindow ? root.appWindow.themeHighlightedTextColor : "#ffffff"
+
+    Material.theme: root.appWindow && root.appWindow.themeDark ? Material.Dark : Material.Light
+    Material.background: root.appWindow ? root.appWindow.themeBackgroundColor : "#1a1a1a"
+    Material.foreground: root.appWindow ? root.appWindow.themeTextColor : "#ffffff"
+    Material.primary: root.appWindow ? root.appWindow.themeHighlightColor : "#0078d4"
+    Material.accent: root.appWindow ? root.appWindow.themeHighlightColor : "#0078d4"
+
+    component ThemedHeading: Kirigami.Heading {
+        color: root.appWindow ? root.appWindow.themeTextColor : Kirigami.Theme.textColor
+    }
+
+    background: Rectangle {
+        // Translucent themed surface (same treatment as the queue panel), so
+        // the wallpaper hue shows through while text contrast stays correct.
+        color: root.appWindow
+               ? Qt.rgba(root.appWindow.themeViewBackgroundColor.r,
+                         root.appWindow.themeViewBackgroundColor.g,
+                         root.appWindow.themeViewBackgroundColor.b, 0.55)
+               : Qt.rgba(0, 0, 0, 0.55)
+    }
 
     property int timePeriod: 0 // 0: Weekly, 1: Monthly, 2: Yearly, 3: All Time
     property var stats: {
@@ -67,7 +113,7 @@ Kirigami.ScrollablePage {
             anchors.centerIn: parent
             text: "∆"
             font.pixelSize: parent.height * 0.5
-            color: "white"
+            color: root.textColor
             visible: artThumb.artUrl === "" && artThumb.artistName === "alt-J"
         }
         
@@ -129,17 +175,21 @@ Kirigami.ScrollablePage {
 
             Kirigami.Card {
                 Layout.fillWidth: true
-                background: Rectangle { color: Qt.rgba(0, 0, 0, 0.3); radius: 6 }
+                background: Rectangle {
+                    color: root.appWindow ? root.appWindow.themeCardBackgroundColor
+                                          : Qt.rgba(0, 0, 0, 0.3)
+                    radius: 6
+                }
 
                 contentItem: ColumnLayout {
-                    Kirigami.Heading {
+                    ThemedHeading {
                         level: 1
                         text: qsTr("Total Playtime")
                         font.bold: true
                         Layout.alignment: Qt.AlignHCenter
                     }
 
-                    Kirigami.Heading {
+                    ThemedHeading {
                         level: 2
                         text: {
                             var ms = root.stats.totalMs || 0;
@@ -156,16 +206,20 @@ Kirigami.ScrollablePage {
 
             Kirigami.Card {
                 Layout.fillWidth: true
-                background: Rectangle { color: Qt.rgba(0, 0, 0, 0.3); radius: 6 }
+                background: Rectangle {
+                    color: root.appWindow ? root.appWindow.themeCardBackgroundColor
+                                          : Qt.rgba(0, 0, 0, 0.3)
+                    radius: 6
+                }
 
                 contentItem: ColumnLayout {
-                    Kirigami.Heading {
+                    ThemedHeading {
                         level: 1
                         text: qsTr("Total Plays")
                         Layout.alignment: Qt.AlignHCenter
                     }
 
-                    Kirigami.Heading {
+                    ThemedHeading {
                         level: 2
                         text: root.stats.totalPlays || 0
                         Layout.alignment: Qt.AlignHCenter
@@ -196,13 +250,13 @@ Kirigami.ScrollablePage {
                 type: Kirigami.MessageType.Positive
             }
 
-            Kirigami.Heading {
+            ThemedHeading {
                 level: 2
                 text: qsTr("External Data")
                 visible: StatisticsManager.externalActivityData !== undefined && Object.keys(StatisticsManager.externalActivityData).length > 0
             }
 
-            Kirigami.Heading {
+            ThemedHeading {
                 level: 3
                 text: qsTr("From ListenBrainz")
                 visible: StatisticsManager.externalActivityData !== undefined && StatisticsManager.externalActivityData.listenbrainz !== undefined && StatisticsManager.externalActivityData.listenbrainz.lb_top_artists !== undefined
@@ -217,7 +271,7 @@ Kirigami.ScrollablePage {
                     contentItem: RowLayout {
                         spacing: Kirigami.Units.mediumSpacing
 
-                        Kirigami.Heading {
+                        ThemedHeading {
                             level: 4
                             text: (index + 1) + "."
                             Layout.alignment: Qt.AlignTop
@@ -242,7 +296,7 @@ Kirigami.ScrollablePage {
                         }
 
                         ColumnLayout {
-                            Kirigami.Heading {
+                            ThemedHeading {
                                 level: 4
                                 text: modelData.name || ""
                                 font.bold: true
@@ -253,7 +307,7 @@ Kirigami.ScrollablePage {
                             Text {
                                 text: (modelData.listen_count || 0) + " listens"
                                 font.pixelSize: 12
-                                color: Qt.rgba(1, 1, 1, 0.6)
+                                color: root.fadedTextColor
                                 Layout.fillWidth: true
                                 wrapMode: Text.WrapAtWordBoundaryOrAnywhere
                             }
@@ -266,7 +320,7 @@ Kirigami.ScrollablePage {
 
             }
 
-            Kirigami.Heading {
+            ThemedHeading {
                 level: 3
                 text: qsTr("From Last.fm")
                 Layout.topMargin: Kirigami.Units.mediumSpacing
@@ -282,7 +336,7 @@ Kirigami.ScrollablePage {
                     contentItem: RowLayout {
                         spacing: Kirigami.Units.mediumSpacing
 
-                        Kirigami.Heading {
+                        ThemedHeading {
                             level: 4
                             text: (index + 1) + "."
                             Layout.alignment: Qt.AlignTop
@@ -311,7 +365,7 @@ Kirigami.ScrollablePage {
                             Text {
                                 text: modelData.title || ""
                                 font.bold: true
-                                color: "white"
+                                color: root.textColor
                                 Layout.fillWidth: true
                                 wrapMode: Text.WrapAtWordBoundaryOrAnywhere
                             }
@@ -319,7 +373,7 @@ Kirigami.ScrollablePage {
                             Text {
                                 text: modelData.artist || ""
                                 font.pixelSize: 12
-                                color: Qt.rgba(1, 1, 1, 0.6)
+                                color: root.fadedTextColor
                                 Layout.fillWidth: true
                                 wrapMode: Text.WrapAtWordBoundaryOrAnywhere
                             }
@@ -328,7 +382,7 @@ Kirigami.ScrollablePage {
 
                         Text {
                             text: (modelData.play_count || 0) + " plays"
-                            color: "white"
+                            color: root.textColor
                         }
 
                     }
@@ -337,7 +391,7 @@ Kirigami.ScrollablePage {
 
             }
 
-            Kirigami.Heading {
+            ThemedHeading {
                 level: 2
                 text: qsTr("Top Artists")
             }
@@ -351,7 +405,7 @@ Kirigami.ScrollablePage {
                     contentItem: RowLayout {
                         spacing: Kirigami.Units.mediumSpacing
 
-                        Kirigami.Heading {
+                        ThemedHeading {
                             level: 4
                             text: (index + 1) + "."
                             Layout.minimumWidth: 28
@@ -379,13 +433,13 @@ Kirigami.ScrollablePage {
                             text: modelData.name
                             Layout.fillWidth: true
                             font.bold: true
-                            color: "white"
+                            color: root.textColor
                             wrapMode: Text.WrapAtWordBoundaryOrAnywhere
                         }
 
                         Text {
                             text: Math.floor(modelData.ms / 60000) + "m"
-                            color: "white"
+                            color: root.textColor
                         }
 
                     }
@@ -394,7 +448,7 @@ Kirigami.ScrollablePage {
 
             }
 
-            Kirigami.Heading {
+            ThemedHeading {
                 level: 2
                 text: qsTr("Top Tracks")
                 Layout.topMargin: Kirigami.Units.mediumSpacing
@@ -409,7 +463,7 @@ Kirigami.ScrollablePage {
                     contentItem: RowLayout {
                         spacing: Kirigami.Units.mediumSpacing
 
-                        Kirigami.Heading {
+                        ThemedHeading {
                             level: 4
                             text: (index + 1) + "."
                             Layout.alignment: Qt.AlignTop
@@ -439,7 +493,7 @@ Kirigami.ScrollablePage {
                             Text {
                                 text: modelData.title
                                 font.bold: true
-                                color: "white"
+                                color: root.textColor
                                 Layout.fillWidth: true
                                 wrapMode: Text.WrapAtWordBoundaryOrAnywhere
                             }
@@ -447,7 +501,7 @@ Kirigami.ScrollablePage {
                             Text {
                                 text: modelData.artist
                                 font.pixelSize: 12
-                                color: Qt.rgba(1, 1, 1, 0.6)
+                                color: root.fadedTextColor
                                 Layout.fillWidth: true
                                 wrapMode: Text.WrapAtWordBoundaryOrAnywhere
                             }
@@ -456,7 +510,7 @@ Kirigami.ScrollablePage {
 
                         Text {
                             text: Math.floor(modelData.ms / 60000) + "m"
-                            color: "white"
+                            color: root.textColor
                         }
 
                     }
@@ -465,7 +519,7 @@ Kirigami.ScrollablePage {
 
             }
 
-            Kirigami.Heading {
+            ThemedHeading {
                 level: 2
                 text: qsTr("Top Albums")
                 Layout.topMargin: Kirigami.Units.mediumSpacing
@@ -480,7 +534,7 @@ Kirigami.ScrollablePage {
                     contentItem: RowLayout {
                         spacing: Kirigami.Units.mediumSpacing
 
-                        Kirigami.Heading {
+                        ThemedHeading {
                             level: 4
                             text: (index + 1) + "."
                             Layout.minimumWidth: 28
@@ -500,7 +554,7 @@ Kirigami.ScrollablePage {
                             Text {
                                 text: modelData.name
                                 font.bold: true
-                                color: "white"
+                                color: root.textColor
                                 Layout.fillWidth: true
                                 wrapMode: Text.WrapAtWordBoundaryOrAnywhere
                             }
@@ -508,7 +562,7 @@ Kirigami.ScrollablePage {
                             Text {
                                 text: modelData.artist || ""
                                 font.pixelSize: 12
-                                color: Qt.rgba(1, 1, 1, 0.6)
+                                color: root.fadedTextColor
                                 visible: modelData.artist !== undefined && modelData.artist !== ""
                                 Layout.fillWidth: true
                                 wrapMode: Text.WrapAtWordBoundaryOrAnywhere
@@ -517,7 +571,7 @@ Kirigami.ScrollablePage {
 
                         Text {
                             text: Math.floor(modelData.ms / 60000) + "m"
-                            color: "white"
+                            color: root.textColor
                         }
 
                     }

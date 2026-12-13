@@ -16,6 +16,9 @@ struct MaterialScheme {
     QColor background;
     QColor surface;
     QColor surfaceVariant;
+    // Slightly elevated surface used by cards/containers, so they stay visible
+    // against the page background (surface == background in Material 3).
+    QColor surfaceContainer;
     QColor onBackground;
     QColor onSurface;
     QColor outline;

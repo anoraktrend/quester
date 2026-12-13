@@ -42,6 +42,10 @@ void TestMaterialPalette::lightSchemeTones()
     QVERIFY(qGray(s.onPrimary.rgb()) > 240);
     // Container sits between primary and on-primary in lightness.
     QVERIFY(qGray(s.primaryContainer.rgb()) > qGray(s.primary.rgb()));
+    // Cards sit on a container slightly darker than the page background.
+    QVERIFY(s.surfaceContainer.isValid());
+    QVERIFY(qGray(s.surfaceContainer.rgb()) < qGray(s.background.rgb()));
+    QVERIFY(qGray(s.surfaceContainer.rgb()) > qGray(s.onBackground.rgb()));
 }
 
 void TestMaterialPalette::darkSchemeTones()
@@ -52,6 +56,10 @@ void TestMaterialPalette::darkSchemeTones()
     // Dark scheme: primary is light, its container dark.
     QVERIFY(qGray(s.primary.rgb()) > qGray(s.primaryContainer.rgb()));
     QVERIFY(qGray(s.onPrimary.rgb()) < 60);
+    // Cards sit on a container slightly lighter than the page background.
+    QVERIFY(s.surfaceContainer.isValid());
+    QVERIFY(qGray(s.surfaceContainer.rgb()) > qGray(s.background.rgb()));
+    QVERIFY(qGray(s.surfaceContainer.rgb()) < qGray(s.onBackground.rgb()));
 }
 
 void TestMaterialPalette::huePreserved()
@@ -70,6 +78,7 @@ void TestMaterialPalette::deterministic()
     QCOMPARE(a.primary, b.primary);
     QCOMPARE(a.background, b.background);
     QCOMPARE(a.surfaceVariant, b.surfaceVariant);
+    QCOMPARE(a.surfaceContainer, b.surfaceContainer);
 }
 
 void TestMaterialPalette::degenerateSeedsStayValid()
@@ -82,6 +91,7 @@ void TestMaterialPalette::degenerateSeedsStayValid()
             QVERIFY2(s.background.isValid(), qPrintable(seed.name()));
             QVERIFY2(s.onBackground.isValid(), qPrintable(seed.name()));
             QVERIFY2(s.surfaceVariant.isValid(), qPrintable(seed.name()));
+            QVERIFY2(s.surfaceContainer.isValid(), qPrintable(seed.name()));
             QVERIFY2(s.outline.isValid(), qPrintable(seed.name()));
             if (!dark)
                 QVERIFY2(qGray(s.background.rgb()) > 230, qPrintable(seed.name()));

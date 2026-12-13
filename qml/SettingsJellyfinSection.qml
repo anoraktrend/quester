@@ -87,6 +87,13 @@ Kirigami.FormLayout {
     }
 
     Kirigami.Separator {
+        // Separator colors come from Kirigami.Theme, which on Android is not
+        // the wallpaper palette; use the window's themed text color instead.
+        readonly property var appWindow: Kirigami.ApplicationWindow.window
+        color: appWindow ? Qt.rgba(appWindow.themeTextColor.r,
+                                   appWindow.themeTextColor.g,
+                                   appWindow.themeTextColor.b, 0.2)
+                         : Kirigami.Theme.textColor
         Layout.fillWidth: true
     }
 

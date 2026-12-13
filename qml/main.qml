@@ -28,6 +28,7 @@ Kirigami.ApplicationWindow {
     // SystemTheme.available is false and we keep the Kirigami theme.
     property color themeBackgroundColor: SystemTheme.available ? SystemTheme.backgroundColor : (Kirigami.Theme.backgroundColor || "#1a1a1a")
     property color themeViewBackgroundColor: SystemTheme.available ? SystemTheme.viewBackgroundColor : (Kirigami.Theme.viewBackgroundColor || "#2a2a2a")
+    property color themeCardBackgroundColor: SystemTheme.available ? SystemTheme.cardBackgroundColor : (Kirigami.Theme.alternateBackgroundColor || "#333333")
     property color themeAlternateBackgroundColor: SystemTheme.available ? SystemTheme.alternateBackgroundColor : (Kirigami.Theme.alternateBackgroundColor || "#333333")
     property color themeHighlightColor: SystemTheme.available ? SystemTheme.highlightColor : (Kirigami.Theme.highlightColor || "#0078d4")
     property color themeTextColor: SystemTheme.available ? SystemTheme.textColor : (Kirigami.Theme.textColor || "#ffffff")

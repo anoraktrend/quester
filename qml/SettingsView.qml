@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Controls.Material
 import QtQuick.Layouts
 import org.kde.kirigami as Kirigami
 
@@ -11,6 +12,47 @@ Item {
     property var visualizerSettings: null
 
     signal closed()
+
+    // The window's SystemTheme-derived palette (see main.qml). Kirigami chrome
+    // (Card, Heading, Separator) paints itself from Kirigami.Theme, which on
+    // Android is Kirigami's stock fallback palette — never the wallpaper's
+    // Material You colors — so this view cannot rely on Kirigami chrome colors
+    // (same reason the Android header/drawer are custom; see main.qml).
+    readonly property var appWindow: Kirigami.ApplicationWindow.window
+
+    // Fallback for controls that the Kirigami theme sync does not visit. The
+    // synced controls derive their own Material colors from the theme owned by
+    // their settings card (see ThemedCard below).
+    Material.theme: root.appWindow && root.appWindow.themeDark ? Material.Dark : Material.Light
+    Material.background: root.appWindow ? root.appWindow.themeBackgroundColor : "#1a1a1a"
+    Material.foreground: root.appWindow ? root.appWindow.themeTextColor : "#ffffff"
+    Material.primary: root.appWindow ? root.appWindow.themeHighlightColor : "#0078d4"
+    Material.accent: root.appWindow ? root.appWindow.themeHighlightColor : "#0078d4"
+
+    component ThemedHeading: Kirigami.Heading {
+        color: root.appWindow ? root.appWindow.themeTextColor : Kirigami.Theme.textColor
+    }
+
+    component ThemedCard: Kirigami.Card {
+        // Kirigami's Material theme definition derives Material.theme and the
+        // other Material colors from the Kirigami theme of each item it syncs.
+        // The settings page itself inherits Kirigami's stock light fallback, so
+        // every stock control came out with light raised buttons and
+        // light-on-light fields. A colour set only propagates from an item that
+        // owns its theme data, hence `inherit: false` here on each card.
+        Kirigami.Theme.inherit: false
+        Kirigami.Theme.backgroundColor: root.appWindow ? root.appWindow.themeBackgroundColor : "#1a1a1a"
+        Kirigami.Theme.alternateBackgroundColor: root.appWindow ? root.appWindow.themeAlternateBackgroundColor : "#333333"
+        Kirigami.Theme.textColor: root.appWindow ? root.appWindow.themeTextColor : "#ffffff"
+        Kirigami.Theme.highlightColor: root.appWindow ? root.appWindow.themeHighlightColor : "#0078d4"
+        Kirigami.Theme.highlightedTextColor: root.appWindow ? root.appWindow.themeHighlightedTextColor : "#ffffff"
+
+        background: Rectangle {
+            radius: Kirigami.Units.cornerRadius
+            color: root.appWindow ? root.appWindow.themeCardBackgroundColor
+                                  : Kirigami.Theme.alternateBackgroundColor
+        }
+    }
 
     RowLayout {
         id: header
@@ -28,7 +70,7 @@ Item {
             onClicked: root.closed()
         }
 
-        Kirigami.Heading {
+        ThemedHeading {
             level: 2
             text: qsTr("Settings")
             Layout.fillWidth: true
@@ -56,13 +98,13 @@ Item {
                 anchors.horizontalCenter: parent.horizontalCenter
                 spacing: Kirigami.Units.largeSpacing
 
-                Kirigami.Card {
+                ThemedCard {
                     Layout.fillWidth: true
 
                     contentItem: ColumnLayout {
                         spacing: Kirigami.Units.smallSpacing
 
-                        Kirigami.Heading {
+                        ThemedHeading {
                             level: 3
                             text: qsTr("Library")
                         }
@@ -71,13 +113,13 @@ Item {
                     }
                 }
 
-                Kirigami.Card {
+                ThemedCard {
                     Layout.fillWidth: true
 
                     contentItem: ColumnLayout {
                         spacing: Kirigami.Units.smallSpacing
 
-                        Kirigami.Heading {
+                        ThemedHeading {
                             level: 3
                             text: qsTr("ListenBrainz")
                         }
@@ -86,13 +128,13 @@ Item {
                     }
                 }
 
-                Kirigami.Card {
+                ThemedCard {
                     Layout.fillWidth: true
 
                     contentItem: ColumnLayout {
                         spacing: Kirigami.Units.smallSpacing
 
-                        Kirigami.Heading {
+                        ThemedHeading {
                             level: 3
                             text: qsTr("Last.fm")
                         }
@@ -101,13 +143,13 @@ Item {
                     }
                 }
 
-                Kirigami.Card {
+                ThemedCard {
                     Layout.fillWidth: true
 
                     contentItem: ColumnLayout {
                         spacing: Kirigami.Units.smallSpacing
 
-                        Kirigami.Heading {
+                        ThemedHeading {
                             level: 3
                             text: qsTr("Visualizer")
                         }
@@ -119,13 +161,13 @@ Item {
                     }
                 }
 
-                Kirigami.Card {
+                ThemedCard {
                     Layout.fillWidth: true
 
                     contentItem: ColumnLayout {
                         spacing: Kirigami.Units.smallSpacing
 
-                        Kirigami.Heading {
+                        ThemedHeading {
                             level: 3
                             text: qsTr("Shuffle")
                         }
@@ -134,13 +176,13 @@ Item {
                     }
                 }
 
-                Kirigami.Card {
+                ThemedCard {
                     Layout.fillWidth: true
 
                     contentItem: ColumnLayout {
                         spacing: Kirigami.Units.smallSpacing
 
-                        Kirigami.Heading {
+                        ThemedHeading {
                             level: 3
                             text: qsTr("Queue")
                         }
@@ -149,13 +191,13 @@ Item {
                     }
                 }
 
-                Kirigami.Card {
+                ThemedCard {
                     Layout.fillWidth: true
 
                     contentItem: ColumnLayout {
                         spacing: Kirigami.Units.smallSpacing
 
-                        Kirigami.Heading {
+                        ThemedHeading {
                             level: 3
                             text: qsTr("Jellyfin")
                         }

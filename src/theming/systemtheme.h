@@ -19,6 +19,7 @@ class SystemTheme : public QObject
     Q_PROPERTY(QColor seedColor READ seedColor NOTIFY paletteChanged)
     Q_PROPERTY(QColor backgroundColor READ backgroundColor NOTIFY paletteChanged)
     Q_PROPERTY(QColor viewBackgroundColor READ viewBackgroundColor NOTIFY paletteChanged)
+    Q_PROPERTY(QColor cardBackgroundColor READ cardBackgroundColor NOTIFY paletteChanged)
     Q_PROPERTY(QColor alternateBackgroundColor READ alternateBackgroundColor NOTIFY paletteChanged)
     Q_PROPERTY(QColor highlightColor READ highlightColor NOTIFY paletteChanged)
     Q_PROPERTY(QColor textColor READ textColor NOTIFY paletteChanged)
@@ -33,6 +34,7 @@ public:
     QColor seedColor() const { return m_seed; }
     QColor backgroundColor() const { return m_scheme.background; }
     QColor viewBackgroundColor() const { return m_scheme.surface; }
+    QColor cardBackgroundColor() const { return m_scheme.surfaceContainer; }
     QColor alternateBackgroundColor() const { return m_scheme.surfaceVariant; }
     QColor highlightColor() const { return m_scheme.primary; }
     QColor textColor() const { return m_scheme.onSurface; }

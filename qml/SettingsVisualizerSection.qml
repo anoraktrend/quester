@@ -13,6 +13,7 @@ Kirigami.FormLayout {
     }
 
     ComboBox {
+        Layout.fillWidth: true
         model: AudioVisualizer.presetNames
         currentIndex: model.indexOf(AudioVisualizer.currentPreset)
         onActivated: AudioVisualizer.currentPreset = currentText
@@ -23,6 +24,7 @@ Kirigami.FormLayout {
     }
 
     ComboBox {
+        Layout.fillWidth: true
         model: [qsTr("Bottom Up"), qsTr("Top Down"), qsTr("Centered")]
         currentIndex: root.visualizerSettings ? root.visualizerSettings.visualizerMode : 0
         onActivated: if (root.visualizerSettings)
@@ -34,6 +36,7 @@ Kirigami.FormLayout {
     }
 
     ComboBox {
+        Layout.fillWidth: true
         model: [qsTr("Bars"), qsTr("Wave Circle")]
         currentIndex: root.visualizerSettings ? root.visualizerSettings.visualizerStyle : 0
         onActivated: if (root.visualizerSettings)
@@ -77,6 +80,13 @@ Kirigami.FormLayout {
     }
 
     Kirigami.Separator {
+        // Separator colors come from Kirigami.Theme, which on Android is not
+        // the wallpaper palette; use the window's themed text color instead.
+        readonly property var appWindow: Kirigami.ApplicationWindow.window
+        color: appWindow ? Qt.rgba(appWindow.themeTextColor.r,
+                                   appWindow.themeTextColor.g,
+                                   appWindow.themeTextColor.b, 0.2)
+                         : Kirigami.Theme.textColor
         Layout.fillWidth: true
         visible: debugBuild
     }
