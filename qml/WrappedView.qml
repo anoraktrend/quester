@@ -148,6 +148,10 @@ Kirigami.ScrollablePage {
                     highlighted: timePeriod === 0
                     onClicked: root.timePeriod = 0
                     Layout.fillWidth: true
+                    // Four buttons share ~320dp on a phone; Material's stock
+                    // 16dp side padding leaves too little room for the labels.
+                    leftPadding: Kirigami.Units.smallSpacing
+                    rightPadding: Kirigami.Units.smallSpacing
                 }
 
                 Button {
@@ -155,6 +159,8 @@ Kirigami.ScrollablePage {
                     highlighted: timePeriod === 1
                     onClicked: root.timePeriod = 1
                     Layout.fillWidth: true
+                    leftPadding: Kirigami.Units.smallSpacing
+                    rightPadding: Kirigami.Units.smallSpacing
                 }
 
                 Button {
@@ -162,6 +168,8 @@ Kirigami.ScrollablePage {
                     highlighted: timePeriod === 2
                     onClicked: root.timePeriod = 2
                     Layout.fillWidth: true
+                    leftPadding: Kirigami.Units.smallSpacing
+                    rightPadding: Kirigami.Units.smallSpacing
                 }
 
                 Button {
@@ -169,6 +177,8 @@ Kirigami.ScrollablePage {
                     highlighted: timePeriod === 3
                     onClicked: root.timePeriod = 3
                     Layout.fillWidth: true
+                    leftPadding: Kirigami.Units.smallSpacing
+                    rightPadding: Kirigami.Units.smallSpacing
                 }
 
             }
