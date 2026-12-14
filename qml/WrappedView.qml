@@ -70,6 +70,9 @@ Kirigami.ScrollablePage {
     }
     property string wrappedImagePath: ""
     property bool generatingWrapped: false
+    // Lets the failure note appear only after an actual attempt, so opening the
+    // page with no image does not look like an error.
+    property bool hasTriedGenerate: false
 
     title: {
         if (timePeriod === 0)
@@ -245,6 +248,7 @@ Kirigami.ScrollablePage {
                 Layout.fillWidth: true
                 onClicked: {
                     generatingWrapped = true;
+                    root.hasTriedGenerate = true;
                     var periodStr = ["weekly", "monthly", "yearly", "all"][timePeriod];
                     StatisticsManager.fetchExternalActivityData(periodStr);
                     Qt.callLater(function() {
@@ -258,6 +262,42 @@ Kirigami.ScrollablePage {
                 visible: wrappedImagePath !== ""
                 text: qsTr("Saved to: ") + wrappedImagePath
                 type: Kirigami.MessageType.Positive
+                Layout.fillWidth: true
+            }
+
+            Kirigami.InlineMessage {
+                // generateWrappedImage returns "" when the PNG could not be
+                // written; without this the button just silently re-arms.
+                visible: !root.generatingWrapped && root.hasTriedGenerate && root.wrappedImagePath === ""
+                text: qsTr("Could not write the image to the Pictures folder.")
+                type: Kirigami.MessageType.Error
+                Layout.fillWidth: true
+            }
+
+            Kirigami.InlineMessage {
+                // All-zero Wrapped means the play logger never fired: worth
+                // saying, because "my stats are empty" reads as a broken app
+                // and the fix is to leave something playing for 30 seconds.
+                visible: !(root.stats.totalPlays || 0)
+                text: StatisticsManager.lastfmCredentialsValid
+                      ? qsTr("No listens recorded for this period yet. Quester counts a track once it has "
+                             + "played for at least 30 seconds.")
+                      : qsTr("No listens recorded for this period yet. Play something for at least 30 "
+                             + "seconds and it will show up here.")
+                type: Kirigami.MessageType.Information
+                Layout.fillWidth: true
+            }
+
+            Kirigami.InlineMessage {
+                // Last.fm reads are Pro-gated for the built-in API key; the
+                // manager explains why, and the section would otherwise just be
+                // missing with no clue.
+                visible: StatisticsManager.lastfmCredentialsValid
+                         && StatisticsManager.lastfmStatusMessage.length > 0
+                         && !(StatisticsManager.externalActivityData || {}).lastfm
+                text: StatisticsManager.lastfmStatusMessage
+                type: Kirigami.MessageType.Warning
+                Layout.fillWidth: true
             }
 
             ThemedHeading {

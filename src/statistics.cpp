@@ -33,6 +33,12 @@
 const QString LASTFM_API_KEY = "5b184bbfb5f3d1ac3a4955a6676d7dc3";
 const QString LASTFM_SECRET = "cc7e582cd3e1f5e79c0e9098fbc019ff";
 
+// Approving a Last.fm token happens in another app, so the answer arrives
+// whenever the user gets around to it. Poll a handful of times, cheaply, rather
+// than making them come back to a button they cannot find again.
+constexpr int kLastfmSessionRetryMs = 4000;
+constexpr int kLastfmSessionMaxRetries = 20;
+
 // Album cover cache path (mirrors the historical covers/ layout so existing
 // caches keep working). Prefers the MusicBrainz id when available.
 static QString coverCachePath(const QString &artist, const QString &album, const QString &mbid = QString())
@@ -52,6 +58,7 @@ static QString coverCachePath(const QString &artist, const QString &album, const
 StatisticsManager::StatisticsManager(QObject *parent) : QObject(parent), m_nam(new QNetworkAccessManager(this))
 {
     initDb();
+
     QTimer::singleShot(5000, this, &StatisticsManager::checkAutomaticWrapped);
 
     QSettings settings("Quester", "Quester");
@@ -61,16 +68,27 @@ StatisticsManager::StatisticsManager(QObject *parent) : QObject(parent), m_nam(n
         QTimer::singleShot(1000, this, &StatisticsManager::validateListenBrainzCredentials);
     QTimer::singleShot(1000, this, &StatisticsManager::validateLastfmCredentials);
 
-    // Set built-in Last.fm credentials
-    m_lastfmApiKey = LASTFM_API_KEY;
-    m_lastfmSecret = LASTFM_SECRET;
-    QString sessionKey = settings.value("lastfmSessionKey").toString();
-    if (!sessionKey.isEmpty()) {
-        m_lastfmSessionKey = sessionKey;
+    // Built-in credentials, unless the user brought their own: since 2026-12-01
+    // Last.fm only answers read methods (user.getRecentTracks, user.getInfo) for
+    // API keys whose owner has Pro, so the shipped key can scrobble but cannot
+    // read history. A key in the settings file takes precedence and makes the
+    // Wrapped "From Last.fm" block work again without a new binary.
+    m_lastfmApiKey = settings.value("lastfmApiKey").toString();
+    m_lastfmSecret = settings.value("lastfmSecret").toString();
+    if (m_lastfmApiKey.isEmpty() || m_lastfmSecret.isEmpty()) {
+        m_lastfmApiKey = LASTFM_API_KEY;
+        m_lastfmSecret = LASTFM_SECRET;
     }
+    m_lastfmSessionKey = settings.value("lastfmSessionKey").toString();
+    m_lastfmUsername = settings.value("lastfmUsername").toString();
+    m_pendingLastfmToken = settings.value("lastfmPendingToken").toString();
 
     if (!m_lastfmSessionKey.isEmpty()) {
         qDebug() << "[Last.fm] Loaded existing session key";
+        // A stored token means the previous run never saw the user's approval:
+        // the browser round-trip outlives the app on a phone, so finish it here.
+        if (!m_pendingLastfmToken.isEmpty())
+            QTimer::singleShot(2000, this, &StatisticsManager::retryPendingLastfmSession);
     } else {
         qDebug() << "[Last.fm] No existing session key found";
     }
@@ -667,7 +685,15 @@ auto StatisticsManager::generateWrappedImage(const QString &period) -> QString
     QString fileName = QString("QuesterWrapped_%1_%2.png")
                            .arg(period, QDateTime::currentDateTime().toString("yyyyMMdd_HHmmss"));
     QString path = QStandardPaths::writableLocation(QStandardPaths::PicturesLocation) + "/" + fileName;
-    img.save(path);
+    // On Android PicturesLocation is the app's own external dir, which is at
+    // least writable; where it is not (no storage permission, full disk), an
+    // empty return is the only honest answer the QML page can act on.
+    if (!img.save(path, "PNG")) {
+        qWarning().noquote() << "[Wrapped] Could not write" << path;
+        emit wrappedGenerated(QString());
+        return QString();
+    }
+    qDebug().noquote() << "[Wrapped] Saved" << path;
     emit wrappedGenerated(path);
     return path;
 }
@@ -1014,6 +1040,17 @@ void StatisticsManager::setListenBrainzCredentials(const QString &token, const Q
 
 void StatisticsManager::submitPlayingNow(const QString &artist, const QString &title, const QString &album, qint64 durationMs)
 {
+    // Android's stall recovery re-opens the same stream, which re-fires the
+    // metadata signal: the same track twice inside a few seconds is the same
+    // listen, not a new one.
+    const QString key = artist + QLatin1Char('\x1f') + title;
+    if (key == m_nowPlayingKey && m_nowPlayingClock.isValid() && m_nowPlayingClock.elapsed() < 15000) {
+        qDebug() << "[Last.fm] Now Playing: repeat of the same track, skipped";
+        return;
+    }
+    m_nowPlayingKey = key;
+    m_nowPlayingClock.restart();
+
     // Submit to ListenBrainz
     if (!m_lbToken.isEmpty()) {
         QVariantMap payload;
@@ -1261,7 +1298,11 @@ void StatisticsManager::fetchUserPlaylists()
 
 void StatisticsManager::setLastfmCredentials(const QString &apiKey, const QString &secret, const QString &sessionKey)
 {
-    setLastfmCredentialsInternal(apiKey, secret, sessionKey);
+    // The settings page signs out by clearing the session only; Quester always
+    // needs *an* API pair to talk to Last.fm, so an empty one means the built-in.
+    setLastfmCredentialsInternal(apiKey.isEmpty() ? LASTFM_API_KEY : apiKey,
+                                 secret.isEmpty() ? LASTFM_SECRET : secret,
+                                 sessionKey);
 }
 
 void StatisticsManager::setLastfmCredentialsInternal(const QString &apiKey, const QString &secret, const QString &sessionKey)
@@ -1271,9 +1312,20 @@ void StatisticsManager::setLastfmCredentialsInternal(const QString &apiKey, cons
     m_lastfmSessionKey = sessionKey;
     
     QSettings settings("Quester", "Quester");
-    settings.setValue("lastfmApiKey", apiKey);
-    settings.setValue("lastfmSecret", secret);
-    settings.setValue("lastfmSessionKey", sessionKey);
+    // The built-in pair already ships inside the binary; copying it into the
+    // user's config file would only pin a key they never chose. Store a custom
+    // one so it survives an upgrade of the app.
+    if (apiKey != LASTFM_API_KEY || secret != LASTFM_SECRET) {
+        settings.setValue("lastfmApiKey", apiKey);
+        settings.setValue("lastfmSecret", secret);
+    } else {
+        settings.remove("lastfmApiKey");
+        settings.remove("lastfmSecret");
+    }
+    if (sessionKey.isEmpty())
+        settings.remove("lastfmSessionKey");
+    else
+        settings.setValue("lastfmSessionKey", sessionKey);
     
     bool isValid = !sessionKey.isEmpty();
     if (m_lastfmCredentialsValid != isValid) {
@@ -1286,6 +1338,38 @@ void StatisticsManager::setLastfmCredentialsInternal(const QString &apiKey, cons
         m_lastfmUsername.clear();
         emit lastfmUsernameChanged();
     }
+    if (m_lastfmUsername.isEmpty())
+        settings.remove("lastfmUsername");
+    else
+        settings.setValue("lastfmUsername", m_lastfmUsername);
+
+    // A token is only meaningful until a session exists (or is refused).
+    if (!m_pendingLastfmToken.isEmpty()) {
+        m_lastfmSessionRetries = 0;
+        setPendingLastfmToken(QString());
+    }
+    setLastfmStatus(isValid ? tr("Signed in as %1").arg(m_lastfmUsername) : QString());
+}
+
+void StatisticsManager::setLastfmStatus(const QString &message)
+{
+    if (m_lastfmStatusMessage == message)
+        return;
+    m_lastfmStatusMessage = message;
+    emit lastfmStatusMessageChanged();
+}
+
+void StatisticsManager::setPendingLastfmToken(const QString &token)
+{
+    if (m_pendingLastfmToken == token)
+        return;
+    m_pendingLastfmToken = token;
+    QSettings settings("Quester", "Quester");
+    if (token.isEmpty())
+        settings.remove("lastfmPendingToken");
+    else
+        settings.setValue("lastfmPendingToken", token);
+    emit lastfmPendingTokenChanged();
 }
 
 auto StatisticsManager::generateLastfmSignature(const QMap<QString, QString> &params) -> QString
@@ -1340,10 +1424,19 @@ void StatisticsManager::sendLastfmRequest(const QString &method, const QMap<QStr
     qDebug() << "[Last.fm] API Call:" << method;
     
     QNetworkReply *reply = m_nam->post(request, postData.toUtf8());
-    connect(reply, &QNetworkReply::finished, this, [this, reply]() -> void {
+    connect(reply, &QNetworkReply::finished, this, [this, reply, method]() -> void {
         reply->deleteLater();
-        if (reply->error() != QNetworkReply::NoError)
-            qWarning() << "[Last.fm] API Error:" << reply->errorString();
+        // track.scrobble and friends answer 200/201 even when they reject the
+        // listen, and 4xx when the session died; both need the XML body.
+        const QByteArray body = reply->readAll();
+        const int code = lastfmErrorCode(body);
+        if (code) {
+            handleLastfmApiError(method, code, lastfmErrorMessage(body));
+        } else if (reply->error() != QNetworkReply::NoError) {
+            qWarning() << "[Last.fm] API Error:" << method << "|" << reply->errorString();
+        } else {
+            setLastfmStatus(QString());
+        }
     });
 }
 
@@ -1378,8 +1471,193 @@ void StatisticsManager::submitLastfmNowPlayingInternal(const QString &artist, co
 
 void StatisticsManager::validateLastfmCredentials()
 {
-    m_lastfmCredentialsValid = !m_lastfmSessionKey.isEmpty();
-    emit lastfmCredentialsValidChanged(m_lastfmCredentialsValid);
+    // A non-empty session key is not a valid one: Last.fm drops keys when the
+    // user revokes the app, and the username is only known from the handshake
+    // that created it. Ask the server instead of trusting the string.
+    if (m_lastfmSessionKey.isEmpty() || m_lastfmApiKey.isEmpty()) {
+        if (m_lastfmCredentialsValid) {
+            m_lastfmCredentialsValid = false;
+            emit lastfmCredentialsValidChanged(false);
+        }
+        return;
+    }
+    checkLastfmSession();
+}
+
+void StatisticsManager::checkLastfmSession()
+{
+    if (m_lastfmSessionKey.isEmpty() || m_lastfmApiKey.isEmpty())
+        return;
+
+    // Last.fm switched auth.test off for API keys whose owner has no Pro
+    // subscription (it answers error 3 "Invalid Method", verified live), which
+    // covers the built-in key. Asking anyway would only produce a warning that
+    // looks like a broken sign-in, so with the shipped key the stored session is
+    // trusted until a real request says otherwise — handleLastfmApiError() clears
+    // it on error 9. A user-supplied key gets the proper check.
+    if (m_lastfmApiKey == LASTFM_API_KEY) {
+        if (m_lastfmUsername.isEmpty()) {
+            // Nothing can give the username back without a read method, and the
+            // read methods are exactly what Pro gating removed. Scrobbling does
+            // not need it, so say nothing rather than reporting a problem the
+            // user cannot act on; signing in again restores it.
+            qDebug() << "[Last.fm] Session key present but no stored username; history stays empty";
+            return;
+        }
+        if (!m_lastfmCredentialsValid) {
+            m_lastfmCredentialsValid = true;
+            emit lastfmCredentialsValidChanged(true);
+        }
+        setLastfmStatus(tr("Signed in as %1").arg(m_lastfmUsername));
+        return;
+    }
+
+    QUrl url("https://ws.audioscrobbler.com/2.0/");
+    QNetworkRequest request(url);
+    request.setHeader(QNetworkRequest::ContentTypeHeader, "application/x-www-form-urlencoded");
+
+    QMap<QString, QString> postParams;
+    postParams["method"] = "auth.test";
+    postParams["api_key"] = m_lastfmApiKey;
+    postParams["sk"] = m_lastfmSessionKey;
+    postParams["api_sig"] = generateLastfmSignature(postParams);
+
+    QString postData;
+    for (auto it = postParams.begin(); it != postParams.end(); ++it) {
+        if (!postData.isEmpty())
+            postData += "&";
+        postData += it.key() + "=" + QUrl::toPercentEncoding(it.value());
+    }
+
+    qDebug() << "[Last.fm] API Call: auth.test";
+    QNetworkReply *reply = m_nam->post(request, postData.toUtf8());
+    connect(reply, &QNetworkReply::finished, this, [this, reply]() -> void {
+        reply->deleteLater();
+        const QByteArray body = reply->readAll();
+        if (reply->error() != QNetworkReply::NoError) {
+            // HTTP 403 still carries the Last.fm error body, so look at that
+            // before blaming the connection.
+            const int code = lastfmErrorCode(body);
+            if (code) {
+                handleLastfmApiError(QStringLiteral("auth.test"), code, lastfmErrorMessage(body));
+                return;
+            }
+            qWarning() << "[Last.fm] API Error: auth.test |" << reply->errorString();
+            setLastfmStatus(tr("Could not reach Last.fm (%1).").arg(reply->errorString()));
+            return;
+        }
+
+        QXmlStreamReader reader(body);
+        QString key;
+        QString username;
+        bool statusOk = false;
+        while (!reader.atEnd()) {
+            reader.readNext();
+            if (!reader.isStartElement())
+                continue;
+            if (reader.name() == QLatin1String("lfm"))
+                statusOk = reader.attributes().value(QLatin1String("status")) == QLatin1String("ok");
+            else if (statusOk && reader.name() == QLatin1String("key"))
+                key = reader.readElementText();
+            else if (statusOk && reader.name() == QLatin1String("name"))
+                username = reader.readElementText();
+        }
+
+        if (statusOk && !key.isEmpty()) {
+            if (!username.isEmpty() && username != m_lastfmUsername) {
+                m_lastfmUsername = username;
+                emit lastfmUsernameChanged();
+            }
+            if (!m_lastfmCredentialsValid) {
+                m_lastfmCredentialsValid = true;
+                emit lastfmCredentialsValidChanged(true);
+            }
+            QSettings("Quester", "Quester").setValue("lastfmUsername", m_lastfmUsername);
+            setLastfmStatus(tr("Signed in as %1").arg(m_lastfmUsername));
+            qDebug() << "[Last.fm] Session valid for:" << username;
+        } else {
+            handleLastfmApiError(QStringLiteral("auth.test"), lastfmErrorCode(body), lastfmErrorMessage(body));
+        }
+    });
+}
+
+auto StatisticsManager::lastfmErrorCode(const QByteArray &body) -> int
+{
+    QXmlStreamReader reader(body);
+    while (!reader.atEnd()) {
+        reader.readNext();
+        if (reader.isStartElement() && reader.name() == QLatin1String("error"))
+            return reader.attributes().value(QLatin1String("code")).toInt();
+    }
+    return 0;
+}
+
+auto StatisticsManager::lastfmErrorMessage(const QByteArray &body) -> QString
+{
+    QXmlStreamReader reader(body);
+    while (!reader.atEnd()) {
+        reader.readNext();
+        if (reader.isStartElement() && reader.name() == QLatin1String("error"))
+            return reader.readElementText();
+    }
+    return QString();
+}
+
+// Codes worth a sentence rather than a stack trace. 9 is a revoked or expired
+// session, 4 bad credentials, 29 the rate limit, and 33 the 2026-12-01 rule that
+// read methods need the API key's owner to subscribe to Last.fm Pro.
+void StatisticsManager::handleLastfmApiError(const QString &method, int code, const QString &message)
+{
+    qWarning().noquote() << "[Last.fm] Error" << code << "from" << method << "|" << message;
+
+    switch (code) {
+    case 3:
+        // "Invalid Method - No method with that name in this package": the key is
+        // fine, this method is simply not switched on for it (Last.fm now gates
+        // whole methods per key). Not a user-facing failure for background
+        // checks; only say something if the user is waiting on this call.
+        if (method == QLatin1String("auth.getToken") || method == QLatin1String("auth.getSession")
+            || method == QLatin1String("auth.getMobileSession")) {
+            setLastfmStatus(tr("Last.fm does not allow %1 for this API key.").arg(method));
+            emit lastfmAuthError(tr("Last.fm does not allow %1 for this API key.").arg(method));
+        }
+        break;
+    case 9:
+        setLastfmStatus(tr("Last.fm no longer recognises this sign-in. Authenticate again."));
+        setLastfmCredentialsInternal(m_lastfmApiKey, m_lastfmSecret, QString());
+        break;
+    case 4:
+        setLastfmStatus(tr("Last.fm rejected the credentials."));
+        break;
+    case 29:
+        setLastfmStatus(tr("Last.fm is rate-limiting Quester. Try again in a few minutes."));
+        break;
+    case 33:
+        setLastfmStatus(tr("Last.fm now requires its API key owner to hold a Pro subscription, so "
+                           "Quester cannot read your listening history with the built-in key — scrobbling "
+                           "still works. Add your own API key and secret to enable the Last.fm stats."));
+        emit lastfmScrobbleError(tr("Last.fm refused the request (error 33): %1").arg(message));
+        break;
+    default:
+        if (!message.isEmpty())
+            setLastfmStatus(message);
+        emit lastfmScrobbleError(message.isEmpty() ? tr("Last.fm request failed (%1).").arg(code) : message);
+        break;
+    }
+}
+
+void StatisticsManager::retryPendingLastfmSession()
+{
+    if (m_pendingLastfmToken.isEmpty() || !m_lastfmCredentialsValid)
+        return;
+    if (m_lastfmSessionRetries >= kLastfmSessionMaxRetries) {
+        qDebug() << "[Last.fm] Gave up waiting for the authorization to be approved";
+        return;
+    }
+    ++m_lastfmSessionRetries;
+    getLastfmSessionKey(m_pendingLastfmToken);
+    // The user may still be reading the approval page; check again shortly.
+    QTimer::singleShot(kLastfmSessionRetryMs, this, &StatisticsManager::retryPendingLastfmSession);
 }
 
 auto StatisticsManager::getLastfmAuthUrl(const QString &token) -> QString
@@ -1451,7 +1729,12 @@ void StatisticsManager::getLastfmToken()
                 qWarning() << "[Last.fm] Failed to parse XML token response:" << reader.errorString();
                 emit lastfmAuthError(tr("Could not read the Last.fm authentication response."));
             } else if (statusOk && !token.isEmpty()) {
+                // Survives a process kill: the browser tab outlives the app far
+                // more often on a phone than on a desktop.
+                setPendingLastfmToken(token);
                 QString authUrl = getLastfmAuthUrl(token);
+                m_lastfmSessionRetries = 0;
+                QTimer::singleShot(kLastfmSessionRetryMs, this, &StatisticsManager::retryPendingLastfmSession);
                 emit lastfmAuthTokenReceived(token, authUrl);
             } else {
                 qWarning() << "[Last.fm] Bad response status or no token";
@@ -1526,13 +1809,23 @@ void StatisticsManager::getLastfmSessionKey(const QString &token)
                 qWarning() << "[Last.fm] Failed to parse XML session response:" << reader.errorString();
                 emit lastfmAuthError(tr("Could not read the Last.fm session response."));
             } else if (statusOk && !sessionKey.isEmpty()) {
+                // Order matters: setLastfmCredentialsInternal() persists the
+                // username alongside the key and drops the pending token.
                 m_lastfmUsername = username;
                 emit lastfmUsernameChanged();
                 setLastfmCredentialsInternal(m_lastfmApiKey, m_lastfmSecret, sessionKey);
                 qDebug() << "[Last.fm] Authenticated as:" << username;
             } else {
-                qWarning() << "[Last.fm] Bad response status or no session key";
-                emit lastfmAuthError(tr("Last.fm has not approved the authorization yet. Approve access in your browser, then try again."));
+                const int code = lastfmErrorCode(response);
+                if (code) {
+                    // The token is still good for a few more tries, so keep it:
+                    // losing it here is what forces a second browser trip.
+                    handleLastfmApiError(QStringLiteral("auth.getSession"), code, lastfmErrorMessage(response));
+                } else {
+                    qWarning() << "[Last.fm] Bad response status or no session key";
+                    emit lastfmAuthError(tr("Last.fm has not approved the authorization yet. "
+                                            "Approve access in your browser, then try again."));
+                }
             }
         } else {
             qWarning() << "[Last.fm] Session key request error:" << reply->errorString();
@@ -1657,7 +1950,13 @@ void StatisticsManager::fetchLastfmStats(const QString &period)
     }
     
     if (m_lastfmUsername.isEmpty()) {
-        qDebug().noquote() << "[Last.fm] No username for stats";
+        // The username comes from the handshake that made the session key, so a
+        // build that stored the key before it was persisted lands here. auth.test
+        // hands it back, and the next fetch will have data.
+        if (!m_lastfmSessionKey.isEmpty()) {
+            qDebug().noquote() << "[Last.fm] No username for stats — asking auth.test";
+            checkLastfmSession();
+        }
         return;
     }
     
@@ -1706,13 +2005,22 @@ void StatisticsManager::fetchLastfmStats(const QString &period)
     QNetworkReply *reply = m_nam->post(request, postData.toUtf8());
     connect(reply, &QNetworkReply::finished, this, [this, reply]() -> void {
         reply->deleteLater();
-        
-        if (reply->error() != QNetworkReply::NoError) {
-            qWarning().noquote() << "[Last.fm] API Error: user.getRecentTracks |" << reply->errorString();
+        const QByteArray response = reply->readAll();
+
+        // Since 2026-12-01 this is the expected failure for the built-in key:
+        // 403 + error 33, "the owner of this API key must have an active Pro
+        // subscription". Say so instead of leaving an empty card.
+        const int code = lastfmErrorCode(response);
+        if (code) {
+            handleLastfmApiError(QStringLiteral("user.getRecentTracks"), code, lastfmErrorMessage(response));
             return;
         }
-        
-        QByteArray response = reply->readAll();
+        if (reply->error() != QNetworkReply::NoError) {
+            qWarning().noquote() << "[Last.fm] API Error: user.getRecentTracks |" << reply->errorString();
+            setLastfmStatus(tr("Could not reach Last.fm (%1).").arg(reply->errorString()));
+            return;
+        }
+
         qDebug().noquote() << "[Last.fm] API Response: user.getRecentTracks |" << QString::fromUtf8(response);
         
         // Parse XML response
@@ -1825,7 +2133,118 @@ void StatisticsManager::startLastfmAuth() {
     getLastfmToken();
 }
 
+// auth.getMobileSession is still dispatched by the built-in key (verified: bogus
+// credentials give error 4 "Authentication Failed", not error 3 "Invalid
+// Method"), which makes it the one sign-in that works with no browser at all.
+void StatisticsManager::signInLastfmWithPassword(const QString &username, const QString &password)
+{
+    const QString user = username.trimmed();
+    if (user.isEmpty() || password.isEmpty()) {
+        emit lastfmAuthError(tr("Enter your Last.fm username and password."));
+        return;
+    }
+    if (m_lastfmApiKey.isEmpty() || m_lastfmSecret.isEmpty()) {
+        emit lastfmAuthError(tr("Last.fm API key is missing."));
+        return;
+    }
+
+    QMap<QString, QString> postParams;
+    postParams["method"] = "auth.getMobileSession";
+    postParams["username"] = user;
+    postParams["password"] = password;
+    postParams["api_key"] = m_lastfmApiKey;
+    postParams["api_sig"] = generateLastfmSignature(postParams);
+
+    QString postData;
+    for (auto it = postParams.begin(); it != postParams.end(); ++it) {
+        if (!postData.isEmpty())
+            postData += "&";
+        postData += it.key() + "=" + QUrl::toPercentEncoding(it.value());
+    }
+
+    qDebug() << "[Last.fm] API Call: auth.getMobileSession";
+    QNetworkRequest request(QUrl("https://ws.audioscrobbler.com/2.0/"));
+    request.setHeader(QNetworkRequest::ContentTypeHeader, "application/x-www-form-urlencoded");
+    QNetworkReply *reply = m_nam->post(request, postData.toUtf8());
+    connect(reply, &QNetworkReply::finished, this, [this, reply]() -> void {
+        reply->deleteLater();
+        const QByteArray response = reply->readAll();
+        if (reply->error() != QNetworkReply::NoError && !lastfmErrorCode(response)) {
+            qWarning() << "[Last.fm] API Error: auth.getMobileSession |" << reply->errorString();
+            emit lastfmAuthError(tr("Last.fm sign-in failed: %1").arg(reply->errorString()));
+            return;
+        }
+
+        QXmlStreamReader reader(response);
+        QString sessionKey;
+        QString name;
+        bool statusOk = false;
+        while (!reader.atEnd()) {
+            reader.readNext();
+            if (!reader.isStartElement())
+                continue;
+            if (reader.name() == QLatin1String("lfm"))
+                statusOk = reader.attributes().value(QLatin1String("status")) == QLatin1String("ok");
+            else if (statusOk && reader.name() == QLatin1String("key"))
+                sessionKey = reader.readElementText();
+            else if (statusOk && reader.name() == QLatin1String("name"))
+                name = reader.readElementText();
+        }
+
+        if (statusOk && !sessionKey.isEmpty()) {
+            m_lastfmUsername = name;
+            emit lastfmUsernameChanged();
+            setLastfmCredentialsInternal(m_lastfmApiKey, m_lastfmSecret, sessionKey);
+            qDebug() << "[Last.fm] Authenticated as:" << name;
+        } else {
+            const int code = lastfmErrorCode(response);
+            if (code == 4)
+                emit lastfmAuthError(tr("Last.fm did not accept that username and password."));
+            else if (code)
+                handleLastfmApiError(QStringLiteral("auth.getMobileSession"), code, lastfmErrorMessage(response));
+            else
+                emit lastfmAuthError(tr("Last.fm did not return a session."));
+        }
+    });
+}
+
 void StatisticsManager::completeLastfmAuth(const QString &token) {
     qDebug() << "[Last.fm] Completing authentication";
+    m_lastfmSessionRetries = 0;
     getLastfmSessionKey(token);
+}
+
+void StatisticsManager::completeLastfmAuthNow()
+{
+    if (m_pendingLastfmToken.isEmpty())
+        return;
+    m_lastfmSessionRetries = 0;
+    getLastfmSessionKey(m_pendingLastfmToken);
+    QTimer::singleShot(kLastfmSessionRetryMs, this, &StatisticsManager::retryPendingLastfmSession);
+}
+
+// Swapping the key pair invalidates a session made with the old one: Last.fm
+// ties the session key to the API key that authorised it.
+void StatisticsManager::setLastfmApiKeys(const QString &apiKey, const QString &secret)
+{
+    const QString trimmedKey = apiKey.trimmed();
+    const QString trimmedSecret = secret.trimmed();
+    if (trimmedKey == m_lastfmApiKey && trimmedSecret == m_lastfmSecret)
+        return;
+
+    setLastfmCredentialsInternal(trimmedKey.isEmpty() ? LASTFM_API_KEY : trimmedKey,
+                                trimmedSecret.isEmpty() ? LASTFM_SECRET : trimmedSecret,
+                                QString());
+    emit lastfmApiKeysChanged();
+    QTimer::singleShot(500, this, &StatisticsManager::validateLastfmCredentials);
+}
+
+auto StatisticsManager::lastfmApiKey() const -> QString
+{
+    return m_lastfmApiKey == LASTFM_API_KEY ? QString() : m_lastfmApiKey;
+}
+
+auto StatisticsManager::lastfmApiSecret() const -> QString
+{
+    return m_lastfmSecret == LASTFM_SECRET ? QString() : m_lastfmSecret;
 }
