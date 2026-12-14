@@ -95,6 +95,10 @@ public:
     Q_INVOKABLE void saveQueue();
     Q_INVOKABLE void loadQueue();
 
+    // Playback URL of the current queue row, re-resolved against the library
+    // (a stored Jellyfin item id can go stale). Empty when nothing is playing.
+    Q_INVOKABLE QUrl currentPlaybackUrl() const;
+
 Q_SIGNALS:
     void queueChanged();
     void playOrderChanged();

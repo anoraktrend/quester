@@ -6,6 +6,8 @@
 #include <QMediaPlayer>
 #include <QAudioOutput>
 #include <QVariantMap>
+#include <QElapsedTimer>
+#include <QTimer>
 
 class MediaPlayerManager : public QObject
 {
@@ -98,6 +100,32 @@ private:
     void notifyMediaService();
     void handleError(QMediaPlayer::Error error, const QString &errorString);
     void handleMediaStatusChanged(QMediaPlayer::MediaStatus status);
+
+    // Android keeps playback alive across pause by re-preparing the stream:
+    // Qt 6.11's AndroidMediaPlayer backend turns pause() into a seek-to-current
+    // position, which on a network stream re-triggers its buffering notifications
+    // and replays pause() forever (the stream never resumes and the notification
+    // flaps). See docs/superpowers/specs/2026-12-13-android-streaming-resume-design.md.
+    qint64 m_resumePosition = -1;
+    bool m_userPaused = false;
+    bool m_wantPlaying = false;
+    bool m_recovering = false;
+
+    // Stall watchdog: "playing" is only real if the position keeps advancing.
+    QTimer *m_stallTimer = nullptr;
+    QElapsedTimer m_progressClock;
+    qint64 m_watchPosition = 0;
+    int m_recoveries = 0;
+
+    void startStallWatch();
+    void stopStallWatch();
+    void noteProgress(qint64 position);
+    bool recoverStream(const QString &reason);
+    QUrl resolvedSource() const;
+
+    static constexpr int kStallCheckIntervalMs = 2000;
+    static constexpr qint64 kStallGraceMs = 12000;
+    static constexpr int kMaxRecoveries = 3;
 };
 
 #endif // MEDIAPLAYERMANAGER_H

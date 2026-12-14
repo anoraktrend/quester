@@ -701,6 +701,13 @@ QUrl QueueManager::resolvePlaybackUrl(const QueueItem &item) const
     return item.url;
 }
 
+QUrl QueueManager::currentPlaybackUrl() const
+{
+    if (m_currentIndex < 0 || m_currentIndex >= m_queue.size())
+        return QUrl();
+    return resolvePlaybackUrl(m_queue[m_currentIndex]);
+}
+
 void QueueManager::playCurrent()
 {
     if (m_currentIndex < 0 || m_currentIndex >= m_queue.size()) return;

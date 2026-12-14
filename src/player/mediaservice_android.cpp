@@ -42,6 +42,7 @@ void onMediaActionNative(JNIEnv *, jobject, jint action)
         player,
         [player, action]() {
             const int state = player->property("state").toInt(); // 0=Stopped 1=Playing 2=Paused
+            qInfo("QuesterPlayer: media session action=%d state=%d", action, state);
             switch (action) {
             case 0: // toggle
                 QMetaObject::invokeMethod(player, state == 1 ? "pause" : "play");
@@ -54,6 +55,12 @@ void onMediaActionNative(JNIEnv *, jobject, jint action)
                 break;
             case 3:
                 QMetaObject::invokeMethod(player, "stop");
+                break;
+            case 4: // explicit play (media session callback)
+                QMetaObject::invokeMethod(player, "play");
+                break;
+            case 5: // explicit pause (media session callback)
+                QMetaObject::invokeMethod(player, "pause");
                 break;
             default:
                 break;
