@@ -22,6 +22,7 @@
 #include "models/qplaylistmodel.h"
 #include <QFileInfo>
 #include <QApplication>
+#include <QElapsedTimer>
 #include <QFontDatabase>
 #include <QIcon>
 #include <QQmlApplicationEngine>
@@ -35,6 +36,7 @@
 #include <QSettings>
 #include "settingswrapper.h"
 #include "theming/systemtheme.h"
+#include "platform/androidwindow.h"
 #include "trayicon.h"
 #include <QtQml>
 #include <QQuickImageProvider>
@@ -718,11 +720,166 @@ auto main(int argc, char *argv[]) -> int
         engine.rootContext()->setContextProperty(QStringLiteral("nowPlayingArtist"), mediaPlayerManager.currentMetadata().value("artist").toString());
     });
 
+    // Play logging. StatisticsManager writes the local play_history table that
+    // Wrapped reads (and forwards to ListenBrainz / Last.fm), but nothing has
+    // called it since the player was refactored into MediaPlayerManager, so
+    // Wrapped came up empty. A listen counts once it has been heard for at
+    // least 30 s, which is Last.fm's scrobble rule.
+    //
+    // The listen is booked the moment it crosses that line, not when the track
+    // ends: Android kills backgrounded processes with SIGKILL (the foreground
+    // service makes it unlikely, not impossible), so anything still pending at
+    // the end of a track would be lost. Flush points are kept for the same
+    // reason on desktop, where a window close is not an orderly quit either.
+    // Least a track must be heard to count as a listen.
+    constexpr qint64 kScrobbleMinListenMs = 30000;
+    struct PendingPlay {
+        QString artist;
+        QString title;
+        QString album;
+        QString uri;
+        qint64 trackId = -1;
+        qint64 durationMs = 0;
+        qint64 heardMs = 0;
+        QElapsedTimer clock;
+        bool running = false;
+        bool logged = false;
+    };
+    auto pendingPlay = std::make_shared<PendingPlay>();
+
+    // Time actually heard, including the stretch since the last accounting.
+    auto settleHeardMs = [pendingPlay]() {
+        if (pendingPlay->running) {
+            pendingPlay->heardMs += pendingPlay->clock.elapsed();
+            pendingPlay->running = false;
+        }
+        return pendingPlay->heardMs;
+    };
+    // Writes the row once per track. `trackOver` marks a point where the listen
+    // cannot grow any more, so the record is dropped instead of left to accrue.
+    auto bookPendingPlay = [pendingPlay, settleHeardMs, &statisticsManager, &libraryDatabase](bool trackOver) {
+        const qint64 heardMs = settleHeardMs();
+        if (pendingPlay->logged || pendingPlay->title.isEmpty() || heardMs < kScrobbleMinListenMs) {
+            if (trackOver)
+                *pendingPlay = PendingPlay();
+            return;
+        }
+        pendingPlay->logged = true;
+        statisticsManager.logPlay(pendingPlay->artist, pendingPlay->title, pendingPlay->album,
+                                  pendingPlay->uri, heardMs);
+        if (pendingPlay->trackId >= 0)
+            libraryDatabase.incrementPlayCount(pendingPlay->trackId);
+        if (trackOver)
+            *pendingPlay = PendingPlay();
+    };
+    // Same track, same listen: the Android stream-recovery path re Prepares the
+    // URI it was already playing, which re-fires this signal. Re-starting the
+    // clock there would split one listen in two and double-count the row. A
+    // genuine repeat is different because finishing a track clears the record
+    // (see the aboutToFinish handler), so the next play of it arrives as new.
+    auto isSamePlay = [pendingPlay](const QString &uri, const QString &title) {
+        return !title.isEmpty() && title == pendingPlay->title && uri == pendingPlay->uri;
+    };
+
+    QObject::connect(&mediaPlayerManager, &MediaPlayerManager::currentMediaChanged,
+                     [bookPendingPlay, isSamePlay, pendingPlay, &statisticsManager, &mediaPlayerManager](
+                         const QUrl &url, const QVariantMap &meta) {
+                         const QString uri = url.isValid()
+                             ? url.toString()
+                             : meta.value(QStringLiteral("filePath")).toString();
+                         const QString title = meta.value(QStringLiteral("title")).toString();
+                         if (isSamePlay(uri, title))
+                             return;
+                         bookPendingPlay(true);
+                         pendingPlay->artist = meta.value(QStringLiteral("artist")).toString();
+                         pendingPlay->title = title;
+                         pendingPlay->album = meta.value(QStringLiteral("album")).toString();
+                         pendingPlay->uri = uri;
+                         pendingPlay->trackId = meta.value(QStringLiteral("trackId")).toLongLong();
+                         pendingPlay->durationMs = meta.value(QStringLiteral("duration")).toLongLong();
+                         if (pendingPlay->title.isEmpty())
+                             return;
+                         statisticsManager.submitPlayingNow(pendingPlay->artist, pendingPlay->title,
+                                                            pendingPlay->album, pendingPlay->durationMs);
+                         if (mediaPlayerManager.state() == MediaPlayerManager::PlaybackState::Playing) {
+                             pendingPlay->clock.restart();
+                             pendingPlay->running = true;
+                         }
+                     });
+    QObject::connect(&mediaPlayerManager, &MediaPlayerManager::stateChanged,
+                     [pendingPlay, &mediaPlayerManager]() {
+        const bool playing =
+            mediaPlayerManager.state() == MediaPlayerManager::PlaybackState::Playing;
+        if (playing && !pendingPlay->running) {
+            pendingPlay->clock.restart();
+            pendingPlay->running = true;
+        } else if (!playing && pendingPlay->running) {
+            pendingPlay->heardMs += pendingPlay->clock.elapsed();
+            pendingPlay->running = false;
+        }
+    });
+    QObject::connect(&mediaPlayerManager, &MediaPlayerManager::aboutToFinish,
+                     [bookPendingPlay, pendingPlay, &settleHeardMs]() {
+                         // Reached the end: credit the whole track even if the
+                         // position signal never caught up with the duration.
+                         settleHeardMs();
+                         if (pendingPlay->durationMs > pendingPlay->heardMs)
+                             pendingPlay->heardMs = pendingPlay->durationMs;
+                         bookPendingPlay(true);
+                     });
+    // Book every still-running listen that has crossed the line. One tick per
+    // play is the whole cost; nothing is submitted twice because the row is
+    // written at most once per track (see bookPendingPlay).
+    QTimer playCreditor;
+    playCreditor.setInterval(5000);
+    QObject::connect(&playCreditor, &QTimer::timeout, [pendingPlay, bookPendingPlay]() {
+        if (pendingPlay->running && !pendingPlay->logged
+            && pendingPlay->heardMs + pendingPlay->clock.elapsed() >= kScrobbleMinListenMs)
+            bookPendingPlay(false);
+    });
+    playCreditor.start();
+    // Android delivers no aboutToQuit when it reclaims the process, and the
+    // foreground-service path stops the player, so settle on every loss of the
+    // foreground as well.
+    QObject::connect(&app, &QGuiApplication::applicationStateChanged, &app,
+                     [bookPendingPlay](Qt::ApplicationState state) {
+                         if (state != Qt::ApplicationActive)
+                             bookPendingPlay(false);
+                     });
+    // Flush the last listen on exit, before the database is closed.
+    QObject::connect(&app, &QCoreApplication::aboutToQuit, [bookPendingPlay]() {
+        bookPendingPlay(true);
+    });
+
     const QUrl url(u"qrc:/qml/net/helltop/quester/qml/main.qml"_s);
 
     // System theme: refresh once the QML engine is up (activity fully started)
     QObject::connect(&engine, &QQmlApplicationEngine::objectCreated, &systemTheme,
                      [&systemTheme]() { systemTheme.refresh(); }, Qt::QueuedConnection);
+
+    // Android can hand Qt a window sized for the orientation the app *launched*
+    // in when the phone turns before the platform screen exists (Qt caches the
+    // first size and drops later ones), which leaves the whole UI laid out for
+    // landscape on a portrait phone until the app is restarted. Re-assert the
+    // activity's real layout size, and retint the system bars now that a window
+    // exists to tint; repeat while the first frames settle.
+    QObject::connect(&engine, &QQmlApplicationEngine::objectCreated, &app,
+                     [&app, &systemTheme, url](QObject *obj, const QUrl &objUrl) {
+                         if (!obj || objUrl != url)
+                             return;
+                         const QList<int> settleMs = {0, 150, 600, 1500};
+                         for (int ms : settleMs) {
+                             QTimer::singleShot(ms, &app, [&systemTheme]() {
+                                 questerReconcileAndroidWindowSize();
+                                 systemTheme.refresh();
+                             });
+                         }
+                     }, Qt::QueuedConnection);
+    QObject::connect(&app, &QGuiApplication::applicationStateChanged, &app,
+                     []() {
+                         if (qApp->applicationState() == Qt::ApplicationActive)
+                             questerReconcileAndroidWindowSize();
+                     });
 
     // Start library scan on startup (background)
     QObject::connect(&engine, &QQmlApplicationEngine::objectCreated, &libraryScanner, [&libraryScanner]() {
