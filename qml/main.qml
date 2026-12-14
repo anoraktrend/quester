@@ -267,14 +267,22 @@ Kirigami.ApplicationWindow {
         queueSaveResultDialog.open()
     }
 
-    // Android is a phone surface: take the screen's logical size instead of
-    // the 800x600 desktop default (which renders 1600x1200 at dpr 2 and gets
-    // clipped by the 720 px screen).
-    width: Qt.platform.os === "android" ? Screen.availableWidth : 800
-    height: Qt.platform.os === "android" ? Screen.availableHeight : 600
+    // On a phone the OS owns the window size: visibility Maximized on Android
+    // (below) lets the platform size the window and re-fit it on rotation —
+    // an explicit width/height binding here would fight the platform and, as
+    // Qt's Screen attached type has no availableWidth/availableHeight, was
+    // silently undefined anyway. Desktop keeps a sane default.
+    width: 800
+    height: 600
     visible: !startMinimized
     color: themeBackgroundColor
-    visibility: startFullscreen ? Kirigami.ApplicationWindow.FullScreen : (startMinimized ? Kirigami.ApplicationWindow.Minimized : Kirigami.ApplicationWindow.Windowed)
+    // Windowed + maximized-state on Android: the platform sizes the window to
+    // the (rotating) display and keeps it fitted, which an explicit Windowed
+    // geometry or a FullScreen visibility would fight.
+    visibility: startFullscreen ? Kirigami.ApplicationWindow.FullScreen
+        : (startMinimized ? Kirigami.ApplicationWindow.Minimized
+        : (Qt.platform.os === "android" ? Kirigami.ApplicationWindow.Maximized
+                                        : Kirigami.ApplicationWindow.Windowed))
 
     Item {
         id: albumArtTransition
@@ -630,6 +638,31 @@ Kirigami.ApplicationWindow {
         }
     }
 
+    // Phone seek-bar toggle (shuffle / repeat). On a 360 dp phone the transport
+    // row only has room for prev/play/next once the album art and the title
+    // column are placed, so these two ride the ends of the progress bar.
+    component AndroidSeekToggle: Button {
+        id: seekToggle
+        required property string glyph
+        required property string breezeName
+        required property bool active
+        required property string tip
+
+        flat: true
+        padding: 4
+        width: 34
+        height: 34
+        opacity: active ? 1.0 : 0.65
+        contentItem: MIcon {
+            glyph: seekToggle.glyph
+            breezeName: seekToggle.breezeName
+            size: 20 * window.fontScale
+            color: seekToggle.active ? window.themeHighlightColor : window.themeTextColor
+        }
+        ToolTip.visible: hovered
+        ToolTip.text: tip
+    }
+
     // === ANDROID TITLE BAR ===
     // The phone header is custom: Kirigami's automatic mobile toolbar paints
     // its title/icons from the style's Header color set (derived from the
@@ -954,8 +987,10 @@ Kirigami.ApplicationWindow {
                     anchors.left: parent.left
                     anchors.right: parent.right
                     anchors.top: parent.top
-                    anchors.leftMargin: 20
-                    anchors.rightMargin: 20
+                    // Leave the ends of the bar free for the Android shuffle and
+                    // repeat toggles below.
+                    anchors.leftMargin: Qt.platform.os === "android" ? 46 : 20
+                    anchors.rightMargin: Qt.platform.os === "android" ? 46 : 20
                     hoverEnabled: true
                     from: 0
                     to: MediaPlayerManager.duration > 0 ? MediaPlayerManager.duration : 1
@@ -995,6 +1030,38 @@ Kirigami.ApplicationWindow {
                         border.color: Qt.rgba(themeTextColor.r, themeTextColor.g, themeTextColor.b, 0.2)
                         border.width: 1
                         visible: progressBar.pressed || progressBar.hovered
+                    }
+                }
+
+                // Android: the two modes that used to be desktop-only text
+                // buttons, at the ends of the seek bar.
+                AndroidSeekToggle {
+                    visible: Qt.platform.os === "android"
+                    anchors.left: parent.left
+                    anchors.leftMargin: 6
+                    anchors.verticalCenter: progressBar.verticalCenter
+                    glyph: "shuffle"
+                    breezeName: "media-playlist-shuffle"
+                    active: QueueManager.shuffle
+                    tip: QueueManager.shuffle ? qsTr("Disable shuffle") : qsTr("Enable shuffle")
+                    onClicked: QueueManager.setShuffle(!QueueManager.shuffle)
+                }
+                AndroidSeekToggle {
+                    id: standardRepeatToggle
+                    visible: Qt.platform.os === "android"
+                    property int mode: QueueManager.loopMode
+                    anchors.right: parent.right
+                    anchors.rightMargin: 6
+                    anchors.verticalCenter: progressBar.verticalCenter
+                    glyph: mode === 2 ? "repeat_one" : "repeat"
+                    breezeName: mode === 2 ? "media-playlist-repeat-song" : "media-playlist-repeat"
+                    active: mode !== 0
+                    tip: mode === 0 ? qsTr("Repeat: Off")
+                                    : (mode === 1 ? qsTr("Repeat: All") : qsTr("Repeat: One"))
+                    onClicked: {
+                        if (mode === 0) QueueManager.setLoopMode(1)
+                        else if (mode === 1) QueueManager.setLoopMode(2)
+                        else QueueManager.setLoopMode(0)
                     }
                 }
 
@@ -1148,8 +1215,8 @@ Kirigami.ApplicationWindow {
                     anchors.left: parent.left
                     anchors.right: parent.right
                     anchors.top: parent.top
-                    anchors.leftMargin: 20
-                    anchors.rightMargin: 20
+                    anchors.leftMargin: Qt.platform.os === "android" ? 46 : 20
+                    anchors.rightMargin: Qt.platform.os === "android" ? 46 : 20
                     hoverEnabled: true
                     from: 0
                     to: MediaPlayerManager.duration > 0 ? MediaPlayerManager.duration : 1
@@ -1189,6 +1256,38 @@ Kirigami.ApplicationWindow {
                         border.color: Qt.rgba(themeTextColor.r, themeTextColor.g, themeTextColor.b, 0.2)
                         border.width: 1
                         visible: unifiedProgressBar.pressed || unifiedProgressBar.hovered
+                    }
+                }
+
+                // Same treatment as the other phone footer: shuffle and repeat
+                // at the ends of the seek bar.
+                AndroidSeekToggle {
+                    visible: Qt.platform.os === "android"
+                    anchors.left: parent.left
+                    anchors.leftMargin: 6
+                    anchors.verticalCenter: unifiedProgressBar.verticalCenter
+                    glyph: "shuffle"
+                    breezeName: "media-playlist-shuffle"
+                    active: QueueManager.shuffle
+                    tip: QueueManager.shuffle ? qsTr("Disable shuffle") : qsTr("Enable shuffle")
+                    onClicked: QueueManager.setShuffle(!QueueManager.shuffle)
+                }
+                AndroidSeekToggle {
+                    id: unifiedRepeatToggle
+                    visible: Qt.platform.os === "android"
+                    property int mode: QueueManager.loopMode
+                    anchors.right: parent.right
+                    anchors.rightMargin: 6
+                    anchors.verticalCenter: unifiedProgressBar.verticalCenter
+                    glyph: mode === 2 ? "repeat_one" : "repeat"
+                    breezeName: mode === 2 ? "media-playlist-repeat-song" : "media-playlist-repeat"
+                    active: mode !== 0
+                    tip: mode === 0 ? qsTr("Repeat: Off")
+                                    : (mode === 1 ? qsTr("Repeat: All") : qsTr("Repeat: One"))
+                    onClicked: {
+                        if (mode === 0) QueueManager.setLoopMode(1)
+                        else if (mode === 1) QueueManager.setLoopMode(2)
+                        else QueueManager.setLoopMode(0)
                     }
                 }
 

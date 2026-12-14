@@ -270,6 +270,7 @@ qt_add_executable(quester
     src/theming/systemtheme.cpp
     src/theming/systemtheme.h
     src/theming/systemtheme_platform.h
+    src/platform/androidwindow.h
     ${quester_resources}
 )
 
@@ -278,6 +279,7 @@ qt_add_executable(quester
 if(ANDROID)
     target_sources(quester PRIVATE
         src/theming/systemtheme_android.cpp
+        src/platform/androidwindow_android.cpp
         src/audiovisualizer_android.cpp)
     # Breeze icon theme + Material Symbols font ship as APK assets under
     # android/assets (androiddeployqt copies package-source assets/ into the
@@ -291,7 +293,8 @@ if(ANDROID)
         message(WARNING "android/extract-assets.sh failed (${extract_assets_result}) — breeze icons may be missing from the APK")
     endif()
 else()
-    target_sources(quester PRIVATE src/theming/systemtheme_stub.cpp)
+    target_sources(quester PRIVATE src/theming/systemtheme_stub.cpp
+        src/platform/androidwindow_stub.cpp)
 endif()
 
 # System tray: desktop only (no StatusNotifierItem on Android)
