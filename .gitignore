@@ -17,3 +17,4 @@ android/assets/icons/
 !android/src/org/qtproject/example/
 !android/src/org/qtproject/example/quester/
 !android/src/org/qtproject/example/quester/*.java
+__pycache__/
