@@ -11,6 +11,11 @@ bool questerPlatformTheme(QColor &, bool &)
     return false;
 }
 
+bool questerPlatformScheme(const QColor &, bool, MaterialScheme &)
+{
+    return false;
+}
+
 void questerApplySystemBars(const QColor &, bool)
 {
 }

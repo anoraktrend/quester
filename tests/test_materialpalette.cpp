@@ -1,5 +1,6 @@
 #include <QtTest>
 
+#include <algorithm>
 #include <cmath>
 
 #include "theming/materialpalette.h"
@@ -15,6 +16,9 @@ private slots:
     void deterministic();
     void degenerateSeedsStayValid();
     void oklabRoundTrip();
+    void systemRolesMapToMaterialTones();
+    void systemRolesSurviveInvertedVendorScale();
+    void systemRolesFallBackToSeed();
 };
 
 static double hueOf(const QColor &c)
@@ -98,6 +102,81 @@ void TestMaterialPalette::degenerateSeedsStayValid()
             else
                 QVERIFY2(qGray(s.background.rgb()) < 40, qPrintable(seed.name()));
         }
+    }
+}
+
+// Stands in for android.R.color's dynamic tones. Measured on a Galaxy A32
+// (API 33): the number runs the opposite way to Material 3 — 0 is white, 1000 is
+// black — because it is (100 - M3 tone) * 10. `inverted` simulates a vendor
+// overlay that numbers the scale the Material 3 way round instead.
+static uint32_t fakeAndroidTone(const char *tone, bool inverted)
+{
+    const QString name = QString::fromLatin1(tone);
+    const int cut = name.lastIndexOf(QLatin1Char('_'));
+    bool ok = false;
+    const int number = name.mid(cut + 1).toInt(&ok);
+    if (!ok)
+        return 0;
+    const int step = std::clamp(number, 0, 1000) * 255 / 1000;
+    const int v = inverted ? step : 255 - step;
+    if (name.startsWith(QLatin1String("system_accent")))
+        return QColor::fromRgb(v, qMax(0, v - 10), qMax(0, v - 20)).rgba();
+    return QColor::fromRgb(v, v, v).rgba();
+}
+
+void TestMaterialPalette::systemRolesMapToMaterialTones()
+{
+    const QColor seed("#E46962");
+    const MaterialScheme dark = materialSchemeFromAndroidSystemColors(
+        seed, true, [](const char *t) { return fakeAndroidTone(t, false); });
+    const MaterialScheme light = materialSchemeFromAndroidSystemColors(
+        seed, false, [](const char *t) { return fakeAndroidTone(t, false); });
+
+    // Dark scheme: surface from neutral1_100, text from neutral1_900.
+    QVERIFY(qGray(dark.surface.rgb()) < 60);
+    QVERIFY(qGray(dark.onSurface.rgb()) > 200);
+    // Primary is the accent: tone 80 in the dark scheme, tone 40 in the light one.
+    QVERIFY(qGray(dark.primary.rgb()) > qGray(light.primary.rgb()));
+    QVERIFY(qGray(light.primary.rgb()) < 200);
+    // Cards stay between the page and its text in both modes.
+    QVERIFY(qGray(dark.surfaceContainer.rgb()) > qGray(dark.surface.rgb()));
+    QVERIFY(qGray(dark.surfaceContainer.rgb()) < qGray(dark.onSurface.rgb()));
+    QVERIFY(qGray(light.surfaceContainer.rgb()) < qGray(light.surface.rgb()));
+    QVERIFY(qGray(light.surfaceContainer.rgb()) > qGray(light.onSurface.rgb()));
+    // The variant palette is used for outlines and secondary text.
+    QVERIFY(qGray(dark.outline.rgb()) > qGray(dark.surface.rgb()));
+    QVERIFY(qGray(dark.onSurfaceVariant.rgb()) > qGray(dark.outline.rgb()));
+}
+
+void TestMaterialPalette::systemRolesSurviveInvertedVendorScale()
+{
+    const QColor seed("#E46962");
+    for (const bool dark : {false, true}) {
+        const MaterialScheme flipped = materialSchemeFromAndroidSystemColors(
+            seed, dark, [](const char *t) { return fakeAndroidTone(t, true); });
+        // Polarity is what matters: text must contrast its surface either way,
+        // and the surface must sit on the light/dark end its mode asks for.
+        if (dark) {
+            QVERIFY2(qGray(flipped.surface.rgb()) < 60, "dark surface");
+            QVERIFY(qGray(flipped.onSurface.rgb()) > 200);
+        } else {
+            QVERIFY2(qGray(flipped.surface.rgb()) > 200, "light surface");
+            QVERIFY(qGray(flipped.onSurface.rgb()) < 60);
+        }
+    }
+}
+
+void TestMaterialPalette::systemRolesFallBackToSeed()
+{
+    const QColor seed("#7C4DFF");
+    for (const bool dark : {false, true}) {
+        const MaterialScheme s = materialSchemeFromAndroidSystemColors(
+            seed, dark, [](const char *) { return 0u; });
+        const MaterialScheme derived = materialSchemeFromSeed(seed, dark);
+        QCOMPARE(s.primary, derived.primary);
+        QCOMPARE(s.surface, derived.surface);
+        QCOMPARE(s.onSurface, derived.onSurface);
+        QVERIFY(s.surfaceContainer.isValid());
     }
 }
 

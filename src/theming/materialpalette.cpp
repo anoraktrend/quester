@@ -138,7 +138,133 @@ MaterialScheme materialSchemeFromSeed(const QColor &seed, bool dark)
     scheme.surfaceContainer = materialTone(seed, dark ? 0.12 : 0.94, 0.0, neutralChroma);
     scheme.onBackground = materialTone(seed, onSurfaceTone, 0.0, neutralChroma);
     scheme.onSurface = scheme.onBackground;
+    scheme.onSurfaceVariant = materialTone(seed, dark ? 0.80 : 0.30, 0.0, neutralVariantChroma);
     scheme.outline = materialTone(seed, outlineTone, 0.0, neutralVariantChroma);
     Q_UNUSED(kPi)
+    return scheme;
+}
+
+namespace {
+
+// Material 3 role -> android.R.color dynamic tone name.
+//
+// Android's tone number runs the opposite way to Material 3's: measured on a
+// Galaxy A32 (API 33), system_neutral1_0 is white (gray 255), _500 is mid
+// (118) and _1000 is black (0), so number = (100 - M3 tone) * 10 and the tone
+// sets are {0, 10, 50, 100, 200, ... 900, 1000}. The values are absolute — night
+// mode does not swap them — so each role lists the light and the dark name.
+struct RoleTones {
+    const char *light;
+    const char *dark;
+};
+
+enum Role {
+    RolePrimary,
+    RoleOnPrimary,
+    RolePrimaryContainer,
+    RoleOnPrimaryContainer,
+    RoleSecondary,
+    RoleOnSecondary,
+    RoleSecondaryContainer,
+    RoleOnSecondaryContainer,
+    RoleBackground,
+    RoleSurface,
+    RoleSurfaceVariant,
+    RoleOnBackground,
+    RoleOnSurface,
+    RoleOnSurfaceVariant,
+    RoleOutline,
+    RoleCount,
+};
+
+constexpr RoleTones kRoleTones[RoleCount] = {
+    {"system_accent1_600", "system_accent1_200"},  // primary (accent)
+    {"system_accent1_0", "system_accent1_800"},    // onPrimary
+    {"system_accent1_100", "system_accent1_700"},  // primaryContainer
+    {"system_accent1_900", "system_accent1_100"},  // onPrimaryContainer
+    {"system_accent2_600", "system_accent2_200"},  // secondary
+    {"system_accent2_0", "system_accent2_800"},    // onSecondary
+    {"system_accent2_100", "system_accent2_700"},  // secondaryContainer
+    {"system_accent2_900", "system_accent2_100"},  // onSecondaryContainer
+    {"system_neutral1_10", "system_neutral1_900"},     // background
+    {"system_neutral1_10", "system_neutral1_900"},     // surface
+    {"system_neutral2_100", "system_neutral2_700"},    // surfaceVariant
+    {"system_neutral1_900", "system_neutral1_100"},    // onBackground
+    {"system_neutral1_900", "system_neutral1_100"},    // onSurface
+    {"system_neutral2_700", "system_neutral2_200"},    // onSurfaceVariant
+    {"system_neutral2_500", "system_neutral2_400"},    // outline
+};
+
+// Nudges a color's OKLab lightness without touching its hue or chroma — used
+// for the card container, which sits a few tones above the page background and
+// has no dedicated system tone of its own.
+QColor shiftLightness(const QColor &color, double delta)
+{
+    const OklabColor o = oklabFromQColor(color);
+    return qColorFromOklab(std::clamp(o.l + delta, 0.0, 1.0), o.a, o.b);
+}
+
+} // namespace
+
+MaterialScheme materialSchemeFromAndroidSystemColors(const QColor &seed, bool dark,
+                                                     const AndroidSystemColorResolver &resolve)
+{
+    // Anything the platform cannot supply (pre-31, an OEM that ships a partial
+    // palette) keeps the wallpaper-derived tone rather than a stock color, so the
+    // scheme stays internally consistent.
+    const MaterialScheme derived = materialSchemeFromSeed(seed, dark);
+
+    // Android's tone numbering follows the Material 3 tone times 10 (0 = black,
+    // 1000 = white), so a dark scheme reads the high accent tones and the low
+    // neutral ones. Not every vendor documents that consistently, and an OEM
+    // overlay is free to invert it, so the resolved palette is checked against
+    // the surface/text contrast it must produce and the table flipped if it does
+    // not hold. Guessing wrong here means white-on-white text.
+    const auto build = [&](const bool inverted) {
+        const auto roleColor = [&](Role role) {
+            const RoleTones &tones = kRoleTones[role];
+            const char *name = (inverted ? !dark : dark) ? tones.dark : tones.light;
+            const uint32_t argb = resolve(name);
+            return argb ? QColor::fromRgba(static_cast<QRgb>(argb)) : QColor();
+        };
+        const auto pick = [&](Role role, const QColor &fallback) {
+            const QColor color = roleColor(role);
+            return color.isValid() ? color : fallback;
+        };
+
+        MaterialScheme scheme;
+        scheme.primary = pick(RolePrimary, derived.primary);
+        scheme.onPrimary = pick(RoleOnPrimary, derived.onPrimary);
+        scheme.primaryContainer = pick(RolePrimaryContainer, derived.primaryContainer);
+        scheme.onPrimaryContainer = pick(RoleOnPrimaryContainer, derived.onPrimaryContainer);
+        scheme.secondary = pick(RoleSecondary, derived.secondary);
+        scheme.onSecondary = pick(RoleOnSecondary, derived.onSecondary);
+        scheme.secondaryContainer = pick(RoleSecondaryContainer, derived.secondaryContainer);
+        scheme.onSecondaryContainer = pick(RoleOnSecondaryContainer, derived.onSecondaryContainer);
+        scheme.background = pick(RoleBackground, derived.background);
+        scheme.surface = pick(RoleSurface, derived.surface);
+        scheme.surfaceVariant = pick(RoleSurfaceVariant, derived.surfaceVariant);
+        scheme.onBackground = pick(RoleOnBackground, derived.onBackground);
+        scheme.onSurface = pick(RoleOnSurface, derived.onSurface);
+        scheme.onSurfaceVariant = pick(RoleOnSurfaceVariant, derived.onSurfaceVariant);
+        scheme.outline = pick(RoleOutline, derived.outline);
+        // Cards: one step of elevation above the page (Material 3 surface container).
+        scheme.surfaceContainer = shiftLightness(scheme.surface, dark ? 0.06 : -0.045);
+        return scheme;
+    };
+
+    const auto surfaceContrasts = [&](const MaterialScheme &s) {
+        // Text has to sit on the surface with the polarity of the mode.
+        const int surface = qGray(s.surface.rgb());
+        const int text = qGray(s.onSurface.rgb());
+        return dark ? surface + 32 < text : text + 32 < surface;
+    };
+
+    MaterialScheme scheme = build(false);
+    if (!surfaceContrasts(scheme)) {
+        const MaterialScheme flipped = build(true);
+        if (surfaceContrasts(flipped))
+            return flipped;
+    }
     return scheme;
 }

@@ -35,10 +35,18 @@ void SystemTheme::applyScheme(bool dark, const QColor &seed)
 {
     m_dark = dark;
     m_seed = seed;
-    m_scheme = materialSchemeFromSeed(seed, dark);
-    qInfo("quester: SystemTheme applied seed=#%06X dark=%d background=#%06X primary=#%06X",
+
+    // Prefer the phone's own Material You palette (Android 12+ system colors);
+    // only derive one from the wallpaper seed when the platform has none.
+    MaterialScheme system;
+    if (questerPlatformScheme(seed, dark, system)) {
+        m_scheme = system;
+    } else {
+        m_scheme = materialSchemeFromSeed(seed, dark);
+    }
+    qInfo("quester: SystemTheme applied seed=#%06X dark=%d background=#%06X primary=#%06X card=#%06X",
           m_seed.rgb() & 0xFFFFFF, dark, m_scheme.background.rgb() & 0xFFFFFF,
-          m_scheme.primary.rgb() & 0xFFFFFF);
+          m_scheme.primary.rgb() & 0xFFFFFF, m_scheme.surfaceContainer.rgb() & 0xFFFFFF);
 
     // On non-Plasma platforms Kirigami.Theme (and the default Qt Quick
     // Controls style) read the application palette — set it so every
