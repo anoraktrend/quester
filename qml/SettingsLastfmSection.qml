@@ -4,8 +4,13 @@ import QtQuick.Layouts
 import net.helltop.quester 1.0
 import org.kde.kirigami as Kirigami
 
-Kirigami.FormLayout {
+// Plain ColumnLayout, not Kirigami.FormLayout: see SettingsLibrarySection.qml
+// for why FormLayout spills out of its card. Field labels are plain Labels
+// above their control, the same shape SettingsVisualizerSection already used.
+ColumnLayout {
     id: root
+
+    spacing: Kirigami.Units.smallSpacing
 
     // Progress the page owns (the browser hand-off note). Anything the manager
     // discovered on its own — a dead session key, Last.fm's Pro gate — arrives
@@ -35,6 +40,7 @@ Kirigami.FormLayout {
         text: root.status.length > 0 ? root.status : StatisticsManager.lastfmStatusMessage
         wrapMode: Text.Wrap
         Layout.fillWidth: true
+        Layout.minimumWidth: 0
     }
 
     Label {
@@ -42,6 +48,7 @@ Kirigami.FormLayout {
         text: qsTr("Signed in as %1").arg(StatisticsManager.lastfmUsername)
         wrapMode: Text.Wrap
         Layout.fillWidth: true
+        Layout.minimumWidth: 0
     }
 
     Button {
@@ -72,24 +79,43 @@ Kirigami.FormLayout {
                  + "and keeps only the session key.")
         wrapMode: Text.Wrap
         Layout.fillWidth: true
+        Layout.minimumWidth: 0
         opacity: 0.8
+    }
+
+    Label {
+        visible: !StatisticsManager.lastfmCredentialsValid
+        text: qsTr("Username:")
+        wrapMode: Text.Wrap
+        Layout.fillWidth: true
+        Layout.minimumWidth: 0
     }
 
     TextField {
         id: lastfmUserField
         visible: !StatisticsManager.lastfmCredentialsValid
-        Kirigami.FormData.label: qsTr("Username:")
         placeholderText: qsTr("Last.fm username")
         inputMethodHints: Qt.ImhNoAutoUppercase | Qt.ImhNoPredictiveText
+        Layout.fillWidth: true
+        Layout.minimumWidth: 0
+    }
+
+    Label {
+        visible: !StatisticsManager.lastfmCredentialsValid
+        text: qsTr("Password:")
+        wrapMode: Text.Wrap
+        Layout.fillWidth: true
+        Layout.minimumWidth: 0
     }
 
     TextField {
         id: lastfmPassField
         visible: !StatisticsManager.lastfmCredentialsValid
-        Kirigami.FormData.label: qsTr("Password:")
         placeholderText: qsTr("Last.fm password")
         echoMode: TextField.Password
         inputMethodHints: Qt.ImhNoPredictiveText | Qt.ImhSensitiveData
+        Layout.fillWidth: true
+        Layout.minimumWidth: 0
     }
 
     Button {
@@ -128,26 +154,43 @@ Kirigami.FormLayout {
                  + "restores the Last.fm block in Wrapped.")
         wrapMode: Text.Wrap
         Layout.fillWidth: true
+        Layout.minimumWidth: 0
         opacity: 0.8
+    }
+
+    Label {
+        text: qsTr("API key:")
+        wrapMode: Text.Wrap
+        Layout.fillWidth: true
+        Layout.minimumWidth: 0
     }
 
     TextField {
         id: apiKeyField
-        Kirigami.FormData.label: qsTr("API key:")
         placeholderText: qsTr("Leave empty to use Quester's key")
         inputMethodHints: Qt.ImhNoAutoUppercase | Qt.ImhNoPredictiveText
         text: StatisticsManager.lastfmApiKey
         onEditingFinished: pushKeys()
+        Layout.fillWidth: true
+        Layout.minimumWidth: 0
+    }
+
+    Label {
+        text: qsTr("API secret:")
+        wrapMode: Text.Wrap
+        Layout.fillWidth: true
+        Layout.minimumWidth: 0
     }
 
     TextField {
         id: apiSecretField
-        Kirigami.FormData.label: qsTr("API secret:")
         placeholderText: qsTr("Leave empty to use Quester's secret")
         echoMode: TextInput.Password
         inputMethodHints: Qt.ImhNoAutoUppercase | Qt.ImhNoPredictiveText
         text: StatisticsManager.lastfmApiSecret
         onEditingFinished: pushKeys()
+        Layout.fillWidth: true
+        Layout.minimumWidth: 0
     }
 
     function pushKeys() {

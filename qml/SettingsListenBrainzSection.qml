@@ -4,8 +4,12 @@ import QtQuick.Layouts
 import net.helltop.quester 1.0
 import org.kde.kirigami as Kirigami
 
-Kirigami.FormLayout {
+// Plain ColumnLayout, not Kirigami.FormLayout: see SettingsLibrarySection.qml
+// for why FormLayout spills out of its card.
+ColumnLayout {
     id: root
+
+    spacing: Kirigami.Units.smallSpacing
 
     property string status: ""
 
@@ -15,6 +19,7 @@ Kirigami.FormLayout {
               : qsTr("Create a ListenBrainz account and copy your user token from its settings page.")
         wrapMode: Text.Wrap
         Layout.fillWidth: true
+        Layout.minimumWidth: 0
     }
 
     Button {
@@ -28,6 +33,8 @@ Kirigami.FormLayout {
         placeholderText: qsTr("ListenBrainz user token")
         text: StatisticsManager.listenBrainzToken
         echoMode: TextField.Password
+        Layout.fillWidth: true
+        Layout.minimumWidth: 0
     }
 
     Button {
@@ -55,6 +62,7 @@ Kirigami.FormLayout {
         visible: root.status.length > 0
         wrapMode: Text.Wrap
         Layout.fillWidth: true
+        Layout.minimumWidth: 0
     }
 
     Connections {

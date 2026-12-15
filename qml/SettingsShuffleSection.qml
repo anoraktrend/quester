@@ -4,12 +4,23 @@ import QtQuick.Layouts
 import net.helltop.quester 1.0
 import org.kde.kirigami as Kirigami
 
-Kirigami.FormLayout {
+// Plain ColumnLayout, not Kirigami.FormLayout: see SettingsLibrarySection.qml
+// for why FormLayout spills out of its card.
+ColumnLayout {
     id: root
 
-    ComboBox {
-        Kirigami.FormData.label: qsTr("Shuffle algorithm:")
+    spacing: Kirigami.Units.smallSpacing
+
+    Label {
+        text: qsTr("Shuffle algorithm:")
+        wrapMode: Text.Wrap
         Layout.fillWidth: true
+        Layout.minimumWidth: 0
+    }
+
+    ComboBox {
+        Layout.fillWidth: true
+        Layout.minimumWidth: 0
         model: [
             qsTr("Spotify-style dither"),
             qsTr("Pure random"),
@@ -22,6 +33,7 @@ Kirigami.FormLayout {
 
     Label {
         Layout.fillWidth: true
+        Layout.minimumWidth: 0
         wrapMode: Text.Wrap
         text: {
             switch (QueueManager.shuffleAlgorithm) {
@@ -37,8 +49,15 @@ Kirigami.FormLayout {
         }
     }
 
+    Label {
+        text: qsTr("Album run limit:")
+        wrapMode: Text.Wrap
+        visible: QueueManager.shuffleAlgorithm === 2
+        Layout.fillWidth: true
+        Layout.minimumWidth: 0
+    }
+
     SpinBox {
-        Kirigami.FormData.label: qsTr("Album run limit:")
         from: 1
         to: 2147483647
         editable: true
@@ -49,6 +68,7 @@ Kirigami.FormLayout {
 
     Label {
         Layout.fillWidth: true
+        Layout.minimumWidth: 0
         wrapMode: Text.Wrap
         visible: QueueManager.shuffleAlgorithm === 2
         text: QueueManager.albumInterleaveMaxRun === 1
@@ -57,7 +77,6 @@ Kirigami.FormLayout {
     }
 
     Button {
-        Kirigami.FormData.label: " "
         text: QueueManager.gistScanInProgress
               ? qsTr("Analyzing library…")
               : qsTr("Scan library for GIST features")
@@ -75,6 +94,7 @@ Kirigami.FormLayout {
 
     Label {
         Layout.fillWidth: true
+        Layout.minimumWidth: 0
         wrapMode: Text.Wrap
         text: QueueManager.gistScanInProgress
               ? (QueueManager.gistScanTotal > 0

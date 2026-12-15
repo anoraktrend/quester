@@ -3,17 +3,26 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import org.kde.kirigami as Kirigami
 
-Kirigami.FormLayout {
+// Plain ColumnLayout, not Kirigami.FormLayout: see SettingsLibrarySection.qml
+// for why FormLayout spills out of its card. Field labels are plain Labels
+// above their control, the same shape every other section now uses.
+ColumnLayout {
     id: root
+
+    spacing: Kirigami.Units.smallSpacing
 
     property var visualizerSettings: null
 
     Label {
         text: qsTr("Color Preset:")
+        wrapMode: Text.Wrap
+        Layout.fillWidth: true
+        Layout.minimumWidth: 0
     }
 
     ComboBox {
         Layout.fillWidth: true
+        Layout.minimumWidth: 0
         model: AudioVisualizer.presetNames
         currentIndex: model.indexOf(AudioVisualizer.currentPreset)
         onActivated: AudioVisualizer.currentPreset = currentText
@@ -21,10 +30,14 @@ Kirigami.FormLayout {
 
     Label {
         text: qsTr("Appearance:")
+        wrapMode: Text.Wrap
+        Layout.fillWidth: true
+        Layout.minimumWidth: 0
     }
 
     ComboBox {
         Layout.fillWidth: true
+        Layout.minimumWidth: 0
         model: [qsTr("Bottom Up"), qsTr("Top Down"), qsTr("Centered")]
         currentIndex: root.visualizerSettings ? root.visualizerSettings.visualizerMode : 0
         onActivated: if (root.visualizerSettings)
@@ -33,10 +46,14 @@ Kirigami.FormLayout {
 
     Label {
         text: qsTr("Style:")
+        wrapMode: Text.Wrap
+        Layout.fillWidth: true
+        Layout.minimumWidth: 0
     }
 
     ComboBox {
         Layout.fillWidth: true
+        Layout.minimumWidth: 0
         model: [qsTr("Bars"), qsTr("Wave Circle")]
         currentIndex: root.visualizerSettings ? root.visualizerSettings.visualizerStyle : 0
         onActivated: if (root.visualizerSettings)
@@ -45,6 +62,9 @@ Kirigami.FormLayout {
 
     Label {
         text: qsTr("Bar Size:")
+        wrapMode: Text.Wrap
+        Layout.fillWidth: true
+        Layout.minimumWidth: 0
     }
 
     SpinBox {
@@ -57,6 +77,9 @@ Kirigami.FormLayout {
 
     Label {
         text: qsTr("Bar Gap:")
+        wrapMode: Text.Wrap
+        Layout.fillWidth: true
+        Layout.minimumWidth: 0
     }
 
     SpinBox {
@@ -69,9 +92,13 @@ Kirigami.FormLayout {
 
     Label {
         text: qsTr("Bar Opacity:")
+        wrapMode: Text.Wrap
+        Layout.fillWidth: true
+        Layout.minimumWidth: 0
     }
 
     Slider {
+        Layout.fillWidth: true
         from: 0.1
         to: 1
         value: root.visualizerSettings ? root.visualizerSettings.visualizerBarOpacity : 1
@@ -97,8 +124,15 @@ Kirigami.FormLayout {
         visible: debugBuild
     }
 
+    Label {
+        text: qsTr("Queue / visualizer:")
+        wrapMode: Text.Wrap
+        visible: debugBuild
+        Layout.fillWidth: true
+        Layout.minimumWidth: 0
+    }
+
     CheckBox {
-        Kirigami.FormData.label: qsTr("Queue / visualizer:")
         text: qsTr("Switch instantly")
         checked: root.visualizerSettings
                  ? root.visualizerSettings.debugInstantQueueVisualizerTransition : false
@@ -111,10 +145,14 @@ Kirigami.FormLayout {
 
     Label {
         text: qsTr("Local duration scale:")
+        wrapMode: Text.Wrap
         visible: debugBuild
+        Layout.fillWidth: true
+        Layout.minimumWidth: 0
     }
 
     Slider {
+        Layout.fillWidth: true
         from: 0.25
         to: 3.0
         stepSize: 0.25
@@ -130,6 +168,7 @@ Kirigami.FormLayout {
 
     Label {
         Layout.fillWidth: true
+        Layout.minimumWidth: 0
         wrapMode: Text.Wrap
         text: qsTr("Scales only this transition after the KDE animation speed is applied.")
         visible: debugBuild

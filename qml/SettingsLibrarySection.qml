@@ -4,8 +4,15 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import org.kde.kirigami as Kirigami
 
-Kirigami.FormLayout {
+// A plain ColumnLayout, not Kirigami.FormLayout: FormLayout sizes its column
+// from the children's implicit widths (a wrapped Label reports its whole
+// unwrapped text) while clamping its own grid to ~576px, so inside a card the
+// fields spill past the card's edge. A ColumnLayout with fillWidth + minimum
+// width 0 fits any card width dynamically.
+ColumnLayout {
     id: root
+
+    spacing: Kirigami.Units.smallSpacing
 
     Settings { id: settings }
 
@@ -22,14 +29,20 @@ Kirigami.FormLayout {
     }
 
     Label {
-        Kirigami.FormData.label: qsTr("Music folders:")
+        text: qsTr("Music folders:")
+        wrapMode: Text.Wrap
+        Layout.fillWidth: true
+        Layout.minimumWidth: 0
+    }
+
+    Label {
         text: root.watchDirs.join("; ")
         wrapMode: Text.Wrap
         Layout.fillWidth: true
+        Layout.minimumWidth: 0
     }
 
     Button {
-        Kirigami.FormData.label: " "
         text: qsTr("Rescan Library")
         onClicked: libraryScanner.rescanAll()
     }

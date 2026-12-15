@@ -4,43 +4,69 @@ import QtQuick.Layouts
 import net.helltop.quester 1.0
 import org.kde.kirigami as Kirigami
 
-Kirigami.FormLayout {
+// Plain ColumnLayout, not Kirigami.FormLayout: see SettingsLibrarySection.qml
+// for why FormLayout spills out of its card.
+ColumnLayout {
     id: root
+
+    spacing: Kirigami.Units.smallSpacing
 
     property string lastSyncError: ""
 
     Label {
         Layout.fillWidth: true
+        Layout.minimumWidth: 0
         wrapMode: Text.Wrap
         text: JellyfinClient.connected
               ? qsTr("Connected to %1 as %2").arg(JellyfinClient.serverUrl).arg(JellyfinClient.username)
               : qsTr("Browse and stream your Jellyfin music library.")
     }
 
+    Label {
+        text: qsTr("Server:")
+        wrapMode: Text.Wrap
+        Layout.fillWidth: true
+        Layout.minimumWidth: 0
+    }
+
     TextField {
         id: jellyfinServerField
-        Kirigami.FormData.label: qsTr("Server:")
         placeholderText: qsTr("https://jellyfin.example.org")
         text: JellyfinClient.serverUrl
         Layout.fillWidth: true
+        Layout.minimumWidth: 0
+    }
+
+    Label {
+        text: qsTr("Username:")
+        wrapMode: Text.Wrap
+        Layout.fillWidth: true
+        Layout.minimumWidth: 0
     }
 
     TextField {
         id: jellyfinUserField
-        Kirigami.FormData.label: qsTr("Username:")
         text: JellyfinClient.username
         Layout.fillWidth: true
+        Layout.minimumWidth: 0
+    }
+
+    Label {
+        text: qsTr("Password:")
+        wrapMode: Text.Wrap
+        Layout.fillWidth: true
+        Layout.minimumWidth: 0
     }
 
     TextField {
         id: jellyfinPasswordField
-        Kirigami.FormData.label: qsTr("Password:")
         echoMode: TextInput.Password
         Layout.fillWidth: true
+        Layout.minimumWidth: 0
     }
 
     RowLayout {
-        Kirigami.FormData.label: " "
+        spacing: Kirigami.Units.smallSpacing
 
         Button {
             text: JellyfinClient.connected ? qsTr("Disconnect") : qsTr("Connect")
@@ -65,6 +91,7 @@ Kirigami.FormLayout {
 
     Label {
         Layout.fillWidth: true
+        Layout.minimumWidth: 0
         wrapMode: Text.Wrap
         visible: JellyfinClient.syncing
         text: qsTr("Syncing library…")
@@ -80,6 +107,7 @@ Kirigami.FormLayout {
 
     Label {
         Layout.fillWidth: true
+        Layout.minimumWidth: 0
         wrapMode: Text.Wrap
         visible: root.lastSyncError !== ""
         color: "tomato"
@@ -99,6 +127,7 @@ Kirigami.FormLayout {
 
     Label {
         Layout.fillWidth: true
+        Layout.minimumWidth: 0
         wrapMode: Text.Wrap
         text: qsTr("Tracks missing from your local folders stream from the server. Disconnecting hides them — nothing is deleted.")
     }
