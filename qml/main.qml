@@ -26,14 +26,14 @@ Kirigami.ApplicationWindow {
     // On Android the phone's theme wins: SystemTheme follows the wallpaper
     // (Material You dynamic colors) and the system light/dark mode. Elsewhere
     // SystemTheme.available is false and we keep the Kirigami theme.
-    property color themeBackgroundColor: SystemTheme.available ? SystemTheme.backgroundColor : (Kirigami.Theme.backgroundColor || "#1a1a1a")
-    property color themeViewBackgroundColor: SystemTheme.available ? SystemTheme.viewBackgroundColor : (Kirigami.Theme.viewBackgroundColor || "#2a2a2a")
-    property color themeCardBackgroundColor: SystemTheme.available ? SystemTheme.cardBackgroundColor : (Kirigami.Theme.alternateBackgroundColor || "#333333")
-    property color themeAlternateBackgroundColor: SystemTheme.available ? SystemTheme.alternateBackgroundColor : (Kirigami.Theme.alternateBackgroundColor || "#333333")
-    property color themeHighlightColor: SystemTheme.available ? SystemTheme.highlightColor : (Kirigami.Theme.highlightColor || "#0078d4")
-    property color themeTextColor: SystemTheme.available ? SystemTheme.textColor : (Kirigami.Theme.textColor || "#ffffff")
-    property color themeHighlightedTextColor: SystemTheme.available ? SystemTheme.highlightedTextColor : (Kirigami.Theme.highlightedTextColor || "#ffffff")
-    property color themeButtonBackgroundColor: SystemTheme.available ? SystemTheme.buttonBackgroundColor : (Kirigami.Theme.buttonBackgroundColor || "#404040")
+    property color themeBackgroundColor: SystemTheme.available ? SystemTheme.backgroundColor : (noPlatformTheme ? "#1a1a1a" : (Kirigami.Theme.backgroundColor || "#1a1a1a"))
+    property color themeViewBackgroundColor: SystemTheme.available ? SystemTheme.viewBackgroundColor : (noPlatformTheme ? "#2a2a2a" : (Kirigami.Theme.viewBackgroundColor || "#2a2a2a"))
+    property color themeCardBackgroundColor: SystemTheme.available ? SystemTheme.cardBackgroundColor : (noPlatformTheme ? "#333333" : (Kirigami.Theme.alternateBackgroundColor || "#333333"))
+    property color themeAlternateBackgroundColor: SystemTheme.available ? SystemTheme.alternateBackgroundColor : (noPlatformTheme ? "#333333" : (Kirigami.Theme.alternateBackgroundColor || "#333333"))
+    property color themeHighlightColor: SystemTheme.available ? SystemTheme.highlightColor : (noPlatformTheme ? "#0078d4" : (Kirigami.Theme.highlightColor || "#0078d4"))
+    property color themeTextColor: SystemTheme.available ? SystemTheme.textColor : (noPlatformTheme ? "#ffffff" : (Kirigami.Theme.textColor || "#ffffff"))
+    property color themeHighlightedTextColor: SystemTheme.available ? SystemTheme.highlightedTextColor : (noPlatformTheme ? "#ffffff" : (Kirigami.Theme.highlightedTextColor || "#ffffff"))
+    property color themeButtonBackgroundColor: SystemTheme.available ? SystemTheme.buttonBackgroundColor : (noPlatformTheme ? "#404040" : (Kirigami.Theme.buttonBackgroundColor || "#404040"))
     readonly property bool themeDark: SystemTheme.available ? SystemTheme.dark : themeBackgroundColor.hslLightness < 0.5
 
     // Qt Quick Controls' Material style (the default QQC2 style on Android)
@@ -785,8 +785,14 @@ Kirigami.ApplicationWindow {
         // disables the drawer and renders stock entries with the style's
         // light-theme colors (invisible here). Android keeps a regular drawer
         // with explicit, wallpaper-themed entries.
-        isMenu: Qt.platform.os !== "android"
-        handleVisible: false
+        // Menu mode also paints the stock entries with the style's light-theme
+        // colors, which with no platform theme means invisible; keep a regular
+        // drawer here, exactly as on Android.
+        isMenu: Qt.platform.os !== "android" && !noPlatformTheme
+        // With menu mode off there is no menu bar to reach these actions through,
+        // and the app hides the swipe handle: the drawer becomes unreachable.
+        // Show the handle whenever the platform gives us no menu integration.
+        handleVisible: noPlatformTheme
         background: Rectangle { color: themeViewBackgroundColor }
 
         // Desktop entries. On Android these are hidden: the same actions are

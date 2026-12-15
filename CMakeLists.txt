@@ -111,7 +111,16 @@ endif()
 # FFT Library (for GIST visualizer)
 option(USE_SYSTEM_FFTW "Prefer system FFTW over Kiss FFT" OFF)
 
-if(APPLE)
+# PureDarwin: this platform has no Accelerate framework headers, and its
+# Accelerate implementation is missing vDSP_fft_zip/vDSP_zvmags, so allow the
+# vendored kiss_fft backend that the other platforms already use.
+option(QUESTER_USE_KISS_FFT "Use the vendored kiss_fft instead of Apple Accelerate" OFF)
+
+if(APPLE AND QUESTER_USE_KISS_FFT)
+    message(STATUS "Apple platform - using Kiss FFT (Accelerate disabled)")
+    set(GIST_USE_FFT "KISS")
+    add_compile_definitions(USE_KISS_FFT)
+elseif(APPLE)
     message(STATUS "Apple platform - using Accelerate FFT")
     set(GIST_USE_FFT "ACCELERATE")
 elseif(UNIX AND NOT ANDROID)
@@ -297,8 +306,10 @@ else()
         src/platform/androidwindow_stub.cpp)
 endif()
 
-# System tray: desktop only (no StatusNotifierItem on Android)
-if(NOT ANDROID)
+# System tray: desktop only.  KStatusNotifierItem is a Linux-only KF6 frame-
+# work (the find_package above is Linux-only too), so Apple/Android use no
+# tray rather than failing to compile trayicon.cpp.
+if(NOT ANDROID AND NOT APPLE)
     target_sources(quester PRIVATE
         src/trayicon.cpp
         src/trayicon.h
@@ -500,6 +511,13 @@ elseif(APPLE)
         INSTALL_RPATH "@executable_path/../Frameworks"
     )
 
+    # CFBundleIconFile names Contents/Resources/Quester.icns; ship a real one.
+    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/resources/Quester.icns")
+        set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/resources/Quester.icns"
+            PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
+        target_sources(quester PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/resources/Quester.icns")
+    endif()
+
     # The shared libraries must resolve their own @rpath dependencies relative
     # to the bundle, and must be installed into it; without this the deployed
     # .app references @rpath/libQuester*.dylib that exists nowhere
@@ -523,8 +541,14 @@ elseif(APPLE)
         DESTINATION ${CMAKE_INSTALL_PREFIX}/Quester.app/Contents/Resources/presets
     )
 
-    install(FILES ${CMAKE_CURRENT_SOURCE_DIR}/resources/Quester512.png
-        DESTINATION ${CMAKE_INSTALL_PREFIX}/Quester.app/Contents/Resources
-        RENAME Quester.icns
-    )
+    if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/resources/Quester.icns)
+        install(FILES ${CMAKE_CURRENT_SOURCE_DIR}/resources/Quester.icns
+            DESTINATION ${CMAKE_INSTALL_PREFIX}/Quester.app/Contents/Resources
+        )
+    else()
+        install(FILES ${CMAKE_CURRENT_SOURCE_DIR}/resources/Quester512.png
+            DESTINATION ${CMAKE_INSTALL_PREFIX}/Quester.app/Contents/Resources
+            RENAME Quester.icns
+        )
+    endif()
 endif()

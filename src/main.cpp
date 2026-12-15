@@ -1,5 +1,5 @@
 #include "audiovisualizer.h"
-#ifndef Q_OS_ANDROID
+#if !defined(__APPLE__) && !defined(__ANDROID__)
 #include "dbus.h"
 #endif
 
@@ -37,7 +37,9 @@
 #include "settingswrapper.h"
 #include "theming/systemtheme.h"
 #include "platform/androidwindow.h"
+#if !defined(__APPLE__) && !defined(__ANDROID__)
 #include "trayicon.h"
+#endif
 #include <QtQml>
 #include <QQuickImageProvider>
 #include <QQuickItem>
@@ -46,7 +48,7 @@
 #include <QStandardPaths>
 #include <QUrl>
 #include <QtGlobal>
-#ifndef Q_OS_ANDROID
+#if !defined(__APPLE__) && !defined(__ANDROID__)
 #include <QDBusMetaType>
 #endif
 #include <unistd.h>
@@ -323,8 +325,11 @@ auto main(int argc, char *argv[]) -> int
 
 #ifdef __APPLE__
     // Craft's FFmpeg multimedia plugin is linked against a nonexistent system
-    // libvpx and cannot load; use the native AVFoundation backend instead
-    qputenv("QT_MEDIA_BACKEND", "darwin");
+    // libvpx and cannot load; use the native AVFoundation backend instead.
+    // PureDarwin has no AVFoundation backend at all, so an explicit
+    // QT_MEDIA_BACKEND from the environment has to win.
+    if (qEnvironmentVariableIsEmpty("QT_MEDIA_BACKEND"))
+        qputenv("QT_MEDIA_BACKEND", "darwin");
 #endif
 #ifdef Q_OS_ANDROID
     // Breeze icons + the Material Symbols font ship inside the APK; make the
@@ -340,6 +345,52 @@ auto main(int argc, char *argv[]) -> int
     // Icon theme: Breeze, packed into the APK assets (android/assets/icons).
     QIcon::setThemeName(QStringLiteral("breeze"));
 #endif
+    // Qt on Apple platforms hands QIconLoader only ":/icons" as theme search
+    // path: QStandardPaths::GenericDataLocation there ignores XDG_DATA_HOME and
+    // XDG_DATA_DIRS completely, so a Breeze theme installed in any of the usual
+    // data dirs stays invisible and every QIcon::fromTheme() lookup comes back
+    // empty - the UI then looks as if the icon theme were missing even though
+    // the theme itself loads fine (verified with a probe that resolves
+    // media-playback-start once the path is added by hand).  Add the standard
+    // locations explicitly; harmless elsewhere because the list is only extended.
+    {
+        QStringList paths = QIcon::themeSearchPaths();
+        const QList<QStandardPaths::StandardLocation> locations = {
+            QStandardPaths::GenericDataLocation, QStandardPaths::AppDataLocation};
+        for (const QStandardPaths::StandardLocation loc : locations) {
+            for (const QString &base : QStandardPaths::standardLocations(loc)) {
+                const QString icons = base + QLatin1String("/icons");
+                if (!paths.contains(icons)) {
+                    paths << icons;
+                }
+            }
+        }
+        for (const QString &icons : {QDir::homePath() + QLatin1String("/.local/share/icons"),
+                                     QStringLiteral("/usr/local/share/icons"),
+                                     QStringLiteral("/usr/share/icons")}) {
+            if (!paths.contains(icons)) {
+                paths << icons;
+            }
+        }
+        // A bundled theme ships inside the app image (Contents/Resources/icons
+        // on Apple platforms, next to the executable elsewhere); appended so a
+        // system-installed theme keeps priority.
+        for (const QString &base : {QCoreApplication::applicationDirPath()
+                                        + QLatin1String("/../Resources/icons"),
+                                    QCoreApplication::applicationDirPath()}) {
+            if (!paths.contains(base)) {
+                paths << base;
+            }
+        }
+        QIcon::setThemeSearchPaths(paths);
+    }
+    // Without a platform theme nothing names the icon theme, so fall back to
+    // Breeze (the theme the APK ships) when the current one cannot even answer a
+    // name the UI needs; a working desktop theme keeps priority.
+    if (QIcon::themeName().isEmpty()
+        || !QIcon::hasThemeIcon(QStringLiteral("media-playback-start"))) {
+        QIcon::setThemeName(QStringLiteral("breeze"));
+    }
 
     // Setup Logging
     QString cacheDir = QStandardPaths::writableLocation(QStandardPaths::CacheLocation);
@@ -564,7 +615,7 @@ auto main(int argc, char *argv[]) -> int
     DBusService dbusService(&mediaPlayerManager, &queueManager, &playlistManager);
 #endif
 
-#ifndef Q_OS_ANDROID
+#if !defined(__APPLE__) && !defined(__ANDROID__)
     // System tray (KStatusNotifierItem); window is attached once QML loads
     TrayIcon trayIcon(nullptr, &mediaPlayerManager);
 #endif
@@ -652,7 +703,7 @@ auto main(int argc, char *argv[]) -> int
                      });
 
     // Set context properties for QML (models as context properties)
-#ifndef Q_OS_ANDROID
+#if !defined(__APPLE__) && !defined(__ANDROID__)
     engine.rootContext()->setContextProperty(QStringLiteral("dbusService"), &dbusService);
 #endif
     engine.rootContext()->setContextProperty(QStringLiteral("AudioVisualizer"), &audioVisualizer);
@@ -696,6 +747,13 @@ auto main(int argc, char *argv[]) -> int
     }
 #endif
     engine.rootContext()->setContextProperty(QStringLiteral("materialSymbolsFamily"), materialSymbolsFamily);
+
+    // True when no Qt Quick Controls platform theme is available (PureDarwin:
+    // no org.kde.desktop, no system palette).  QML then uses its own designed
+    // fallback colors instead of the style defaults.
+    engine.rootContext()->setContextProperty(
+        QStringLiteral("noPlatformTheme"),
+        qEnvironmentVariableIsSet("QUESTER_NO_PLATFORM_THEME"));
 
     // Model context properties (aliased for QML compatibility)
     // Default music directory
@@ -899,11 +957,11 @@ auto main(int argc, char *argv[]) -> int
         &QQmlApplicationEngine::objectCreated,
         &app,
         [&mainWindow,
-#ifndef Q_OS_ANDROID
+#if !defined(__APPLE__) && !defined(__ANDROID__)
          &trayIcon,
 #endif
          &albumModel, &artistModel, url
-#ifndef Q_OS_ANDROID
+#if !defined(__APPLE__) && !defined(__ANDROID__)
          , &dbusService
 #endif
         ](QObject *obj, const QUrl &objUrl) -> void {
@@ -916,7 +974,7 @@ auto main(int argc, char *argv[]) -> int
 #if !defined(__APPLE__) && !defined(__ANDROID__)
                 dbusService.setWindow(win);
 #endif
-#ifndef Q_OS_ANDROID
+#if !defined(__APPLE__) && !defined(__ANDROID__)
                 trayIcon.setWindow(win);
 #endif
 

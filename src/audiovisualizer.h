@@ -21,7 +21,10 @@
 #ifdef __APPLE__
 #include <AudioToolbox/AudioToolbox.h>
 #include <CoreAudio/AudioHardware.h>
+#ifndef USE_KISS_FFT
+// PureDarwin: no Accelerate headers here; nothing in this file uses vDSP.
 #include <Accelerate/Accelerate.h>
+#endif
 #endif
 #include <QColor>
 #include <QVariantList>
