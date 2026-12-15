@@ -254,30 +254,47 @@ void setEnvIfUnset(const char *name, const QByteArray &value)
 
 void applyPureDarwinEnvironment()
 {
-    // A Wayland socket is the only thing here that cannot be invented: take the
-    // live one and derive the runtime dir from it rather than hardcoding a uid.
+    // Find the compositor without listing directories: /var/run/user/<other uid>
+    // is mode 0700/0711, so a client that is not that user cannot read it, while
+    // stat() through it works.  libwayland names its first socket wayland-0.
+    static const char *kSocketNames[] = {"wayland-0", "wayland-1", "wayland-2"};
+    QStringList candidates;
+    const QByteArray current = qgetenv("XDG_RUNTIME_DIR");
+    if (!current.isEmpty())
+        candidates << QString::fromLocal8Bit(current);
+    candidates << QStringLiteral("/var/run/user/%1").arg(getuid())
+               << QStringLiteral("/var/run/user/0");
+
     QString socket;
-    QString runtimeDir;
-    const QDir users(QStringLiteral("/var/run/user"));
-    const QStringList uids = users.entryList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name);
-    for (const QString &uid : uids) {
-        const QDir dir(users.filePath(uid));
-        const QStringList sockets
-            = dir.entryList({QStringLiteral("wayland-*")}, QDir::Files, QDir::Name);
-        if (!sockets.isEmpty()) {
-            socket = dir.absoluteFilePath(sockets.first());
-            runtimeDir = dir.absolutePath();
-            break;
+    for (const QString &dir : candidates) {
+        for (const char *name : kSocketNames) {
+            const QString path = dir + QLatin1Char('/') + QString::fromLatin1(name);
+            if (QFileInfo::exists(path)) {
+                socket = path;
+                break;
+            }
         }
+        if (!socket.isEmpty())
+            break;
     }
+
     if (socket.isEmpty()) {
         // No compositor: leave the display variables alone and let Qt report
         // which platform plugin it fell back to.
-        qWarning("quester: no Wayland socket under /var/run/user - PureDarwin's "
-                 "compositor is not running for this user");
+        qWarning("quester: no Wayland socket found - PureDarwin's compositor is not "
+                 "running, or it is not reachable from this account");
     } else {
-        setEnvIfUnset("XDG_RUNTIME_DIR", runtimeDir.toUtf8());
         setEnvIfUnset("WAYLAND_DISPLAY", socket.toUtf8());
+        // Keep the caller's runtime dir: the socket may live in the compositor
+        // owner's directory, which this process must not use for its own files.
+        if (qEnvironmentVariableIsEmpty("XDG_RUNTIME_DIR")) {
+            const QString own = QStringLiteral("/var/run/user/%1").arg(getuid());
+            QDir dir(own);
+            if (dir.exists() || dir.mkpath(QStringLiteral(".")))
+                setEnvIfUnset("XDG_RUNTIME_DIR", own.toUtf8());
+            else
+                setEnvIfUnset("XDG_RUNTIME_DIR", QFileInfo(socket).absolutePath().toUtf8());
+        }
     }
 
     setEnvIfUnset("QT_QPA_PLATFORM", "wayland");
