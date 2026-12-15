@@ -1212,7 +1212,39 @@ auto main(int argc, char *argv[]) -> int
                         if (img.save(path))
                             qDebug() << "SHOT SAVED:" << path;
                     });
-                    QTimer::singleShot(delay + 4500, win, []() { QCoreApplication::exit(0); });
+                    // Album detail view: its chrome uses Kirigami.ActionToolBar and a
+                    // plain Button.icon.name, a different icon path than the library
+                    // views. selectedAlbum stays null; the header still renders.
+                    QTimer::singleShot(delay + 4500, win, [coverFlow]() {
+                        if (coverFlow)
+                            coverFlow->setProperty("state", QStringLiteral("albumDetailView"));
+                    });
+                    QTimer::singleShot(delay + 5700, win, [win, shotsDir]() {
+                        const QImage img = win->grabWindow();
+                        const QString path = shotsDir + "/shot_albumdetail.png";
+                        if (img.save(path))
+                            qDebug() << "SHOT SAVED:" << path;
+                    });
+                    // Global drawer: on macOS/PD this is Kirigami's menu mode, whose
+                    // entries take the style's own palette rather than the app's.
+                    QTimer::singleShot(delay + 6000, win, [win]() {
+                        const QVariant drawer = win->property("globalDrawer");
+                        if (auto *obj = qvariant_cast<QObject *>(drawer)) {
+                            qDebug() << "DRAWER isMenu:" << obj->property("isMenu")
+                                     << "| handleVisible:" << obj->property("handleVisible")
+                                     << "| opened:" << obj->property("opened").toBool();
+                            QMetaObject::invokeMethod(obj, "open");
+                        } else {
+                            qDebug() << "DRAWER not found";
+                        }
+                    });
+                    QTimer::singleShot(delay + 7500, win, [win, shotsDir]() {
+                        const QImage img = win->grabWindow();
+                        const QString path = shotsDir + "/shot_drawer.png";
+                        if (img.save(path))
+                            qDebug() << "SHOT SAVED:" << path;
+                    });
+                    QTimer::singleShot(delay + 7800, win, []() { QCoreApplication::exit(0); });
                 }
             }
         },
