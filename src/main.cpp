@@ -66,6 +66,7 @@
 #include <QMutex>
 #include <csignal>
 #include <cstdint>
+#include <functional>
 #ifdef Q_OS_ANDROID
 #include <android/log.h>
 #endif
@@ -1245,6 +1246,68 @@ auto main(int argc, char *argv[]) -> int
                             qDebug() << "SHOT SAVED:" << path;
                     });
                     QTimer::singleShot(delay + 7800, win, []() { QCoreApplication::exit(0); });
+                }
+
+                // Debug: exercise the view-navigation model (QUESTER_NAV_PROBE=1).
+                // Prints "NAV-PROBE <label>: state=<state> previousView=<previousView>" after
+                // each scripted step, so Back's target can be checked without a human click.
+                if (!qEnvironmentVariableIsEmpty("QUESTER_NAV_PROBE")) {
+                    QQuickItem *coverFlow = win->findChild<QQuickItem *>(QStringLiteral("coverFlow"));
+                    const auto goView = [coverFlow](const char *name) {
+                        if (!coverFlow)
+                            return;
+                        if (!QMetaObject::invokeMethod(coverFlow, "goView",
+                                        Q_ARG(QVariant, QString::fromLatin1(name))))
+                            qWarning() << "NAV-PROBE invoke failed: goView" << name;
+                    };
+                    const auto goBack = [coverFlow]() {
+                        if (!coverFlow)
+                            return;
+                        if (!QMetaObject::invokeMethod(coverFlow, "goBack"))
+                            qWarning() << "NAV-PROBE invoke failed: goBack";
+                    };
+                    struct Step { QString label; std::function<void()> run; };
+                    QList<Step> steps;
+                    const auto add = [&steps](const char *label, std::function<void()> run) {
+                        steps.append(Step{QString::fromLatin1(label), std::move(run)});
+                    };
+                    add("cold-start", []() {});
+                    add("drill-album", [goView]() { goView("albumDetailView"); });
+                    add("drill-settings", [goView]() { goView("settingsView"); });
+                    add("back-1", goBack);
+                    add("back-2", goBack);
+                    // Back with nothing recorded beyond one level: the slot is consumed by the
+                    // first press, so the second must still land on libraryView.
+                    add("cold-fallback-a", [goView]() { goView("queueView"); });
+                    add("cold-fallback-b", goBack);
+                    add("cold-fallback-c", goBack);
+                    add("back-at-root", goBack);
+                    add("double-back-a", [goView]() { goView("wrappedView"); });
+                    add("double-back-b", goBack);
+                    add("double-back-c", goBack);
+                    // The queue <-> visualizer tap is a sibling switch: it must not record.
+                    add("sibling-toggle", [win, goView]() {
+                        goView("queueView");
+                        QMetaObject::invokeMethod(win, "toggleQueueVisualizer");
+                    });
+                    int ms = 1200;
+                    for (const auto &step : steps) {
+                        const QString label = step.label;
+                        const std::function<void()> run = step.run;
+                        QTimer::singleShot(ms, win, [coverFlow, label, run]() {
+                            run();
+                            if (!coverFlow) {
+                                qWarning() << "NAV-PROBE coverFlow NOT FOUND";
+                                return;
+                            }
+                            qDebug().noquote()
+                                << QStringLiteral("NAV-PROBE %1: state=%2 previousView=%3")
+                                       .arg(label, coverFlow->property("state").toString(),
+                                            coverFlow->property("previousView").toString());
+                        });
+                        ms += 300;
+                    }
+                    QTimer::singleShot(ms + 400, win, []() { QCoreApplication::exit(0); });
                 }
             }
         },
