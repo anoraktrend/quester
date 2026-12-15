@@ -61,7 +61,10 @@ against `QMediaPlayer::position()` — a frame or two ahead, re-seeking when the
 player jumps. The CoreAudio path stays first; the tap only takes over when it
 reports that no tap came up, so real macOS keeps recording system audio. Building
 without libav (`libavutil >= 57`, i.e. FFmpeg 7 or later) leaves the tap out and
-keeps every other source.
+keeps every other source. The tap opens only while audio is actually playing: a
+paused or stopped player gives it no position to pace against, and decoding a
+track nobody can hear only costs a second stream, so the bars stay flat until
+playback starts and re-seek on every jump.
 
 **Artwork.** The backdrop is two `MultiEffect` passes, and a shader effect paints
 nothing on the software scene graph — the view was bars over an empty page. The
@@ -95,3 +98,22 @@ it, and that path is what the offscreen tests exercise.
   `grep \|`-alternation are absent or different; the scripts here avoid them.
 - Quester daemonizes by default. A launchd job must run it with `--no-detach`
   or launchd sees the job die the moment it starts.
+
+## Driving it from ssh
+
+`QUESTER_VIZ_PROBE=1` prints the analyser's bar count, non-zero bars, peak, player
+state, position and the tap's URL every 700 ms; `QUESTER_SHOTS_DIR=/dir` adds window
+grabs, including `shot_visualizer.png`.
+
+- PureDarwin runs no D-Bus daemon, so MPRIS never registers: there is nothing to
+  press play from outside. `QUESTER_TEST_PLAY=1` does it in-process with the restored
+  session, which is what the play button would do.
+- `HOME` does not isolate the library. `QSettings` reaches the real user's preferences
+  through CFPreferences whatever `HOME` says, so a probe run indexes the real library
+  and its play counts move. Accept that, or do not run it.
+- Window grabs are the only screenshot: QMP `screendump` answers `no surface` because
+  the compositor renders offscreen.
+- Sources synced with `tar` keep their host mtimes, and the host clock is behind the
+  guest's, so `ninja` sees them older than its own objects and skips the recompile in
+  silence. `touch` every synced file before building, and confirm the new code with
+  `strings` on the built binary rather than trusting the build's exit status.

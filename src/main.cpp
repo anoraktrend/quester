@@ -1014,9 +1014,15 @@ auto main(int argc, char *argv[]) -> int
     // no PulseAudio or PipeWire monitor).  It then has to be told what is playing
     // and where the listener is; the tap paces itself against that.
     auto feedVisualizerTap = [&mediaPlayerManager, &audioVisualizer]() {
-        audioVisualizer.followPlayback(
-            mediaPlayerManager.position(),
-            mediaPlayerManager.state() == MediaPlayerManager::PlaybackState::Playing);
+        const bool audible =
+            mediaPlayerManager.state() == MediaPlayerManager::PlaybackState::Playing;
+        // A resume can re-point the player without announcing a new media, and the
+        // view is often opened before anything plays.  Whenever the tap still has
+        // nothing to decode, take what the player is holding right now.
+        if (!audioVisualizer.tapMedia().isValid())
+            audioVisualizer.setTapMedia(mediaPlayerManager.resolvedSource(),
+                                        mediaPlayerManager.position());
+        audioVisualizer.followPlayback(mediaPlayerManager.position(), audible);
     };
     QObject::connect(&mediaPlayerManager, &MediaPlayerManager::currentMediaChanged, &audioVisualizer,
                      [&mediaPlayerManager, &audioVisualizer](const QUrl &url, const QVariantMap &meta) {
@@ -1236,6 +1242,9 @@ auto main(int argc, char *argv[]) -> int
                      << "bars:" << mags.size()
                      << "nonzero:" << nonzero
                      << "max:" << maxMag
+                     << "| state:" << static_cast<int>(mediaPlayerManager.state())
+                     << "pos:" << mediaPlayerManager.position()
+                     << "tap:" << audioVisualizer.tapMedia().toString()
                      << "| now playing:" << meta.value("title").toString()
                      << "| cover:" << meta.value("coverArtPath").toString();
         });
@@ -1334,6 +1343,16 @@ auto main(int argc, char *argv[]) -> int
                                                       Q_RETURN_ARG(QVariant, ret),
                                                       Q_ARG(QVariant, artistName));
             qDebug() << "TEST-ARTISTCLICK openArtistView(" << artistName << ") invoked:" << ok;
+        });
+    }
+
+    // Debug: press play without a session bus.  PureDarwin runs no D-Bus daemon, so a
+    // test driven over ssh cannot reach MPRIS to start playback; this does in-process
+    // what the play button does, with whatever the restored session is holding.
+    if (!qEnvironmentVariableIsEmpty("QUESTER_TEST_PLAY")) {
+        QTimer::singleShot(2500, &app, [&mediaPlayerManager]() {
+            qDebug() << "TEST-PLAY resuming:" << mediaPlayerManager.resolvedSource();
+            mediaPlayerManager.play();
         });
     }
 

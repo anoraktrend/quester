@@ -296,6 +296,10 @@ public slots:
     void setTapMedia(const QUrl &url, qint64 positionMs);
     void followPlayback(qint64 positionMs, bool playing);
 
+    // What the decoded source was last told to follow.  Empty means no media change
+    // was ever seen, which the caller can repair by feeding the current one.
+    [[nodiscard]] auto tapMedia() const -> QUrl;
+
 
 private slots:
     void onDataReady(const QByteArray &data);

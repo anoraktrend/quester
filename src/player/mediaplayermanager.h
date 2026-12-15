@@ -48,6 +48,10 @@ public:
     LoopMode loopMode() const;
     bool shuffle() const;
     QVariantMap currentMetadata() const;
+    // What the player is holding right now, re-resolved through the queue: a stored
+    // Jellyfin item id can go stale, and the source the listener hears is not always
+    // the url a queue item carries.
+    QUrl resolvedSource() const;
 
     // Playback control
     Q_INVOKABLE void play();
@@ -121,7 +125,6 @@ private:
     void stopStallWatch();
     void noteProgress(qint64 position);
     bool recoverStream(const QString &reason);
-    QUrl resolvedSource() const;
 
     static constexpr int kStallCheckIntervalMs = 2000;
     static constexpr qint64 kStallGraceMs = 12000;

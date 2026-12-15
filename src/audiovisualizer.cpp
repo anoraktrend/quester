@@ -1773,6 +1773,7 @@ void FfmpegTapInput::worker()
     qint64 emittedMs = 0;
     QUrl openUrl;
     bool atEnd = false;
+    bool loggedFirstFrame = false;
     int failures = 0;
 
     auto wait = [this](int ms) {
@@ -1810,8 +1811,11 @@ void FfmpegTapInput::worker()
     };
 
     auto seekTo = [&](qint64 ms) {
-        if (ms > 0)
-            av_seek_frame(format, -1, ms * (AV_TIME_BASE / 1000), AVSEEK_FLAG_BACKWARD);
+        if (ms > 0) {
+            const int status = av_seek_frame(format, -1, ms * (AV_TIME_BASE / 1000), AVSEEK_FLAG_BACKWARD);
+            if (status < 0)
+                qWarning() << "Visualizer tap: seek to" << ms << "ms failed -" << ffmpegError(status);
+        }
         avcodec_flush_buffers(codec);
         // swresample holds a partial frame of its own; after a jump that would be
         // samples from the old position, so start it over rather than flushing.
@@ -1900,6 +1904,7 @@ void FfmpegTapInput::worker()
         QUrl wanted;
         qint64 target = -1;
         bool changed = false;
+        bool audible = false;
         {
             std::lock_guard<std::mutex> lock(d->mutex);
             if (d->quit)
@@ -1907,6 +1912,7 @@ void FfmpegTapInput::worker()
             wanted = d->url;
             changed = d->mediaChanged;
             d->mediaChanged = false;
+            audible = d->playing;
             target = d->estimatedPosition();
         }
 
@@ -1914,6 +1920,14 @@ void FfmpegTapInput::worker()
             release();
             if (wanted.isEmpty()) {
                 wait(60);
+                continue;
+            }
+            // Nothing is audible yet.  Opening a stream then would download a track
+            // nobody is hearing and leave the tap with no position to pace against,
+            // so wait for playback instead - a track that starts right after is a
+            // few milliseconds behind this.
+            if (!audible) {
+                wait(120);
                 continue;
             }
             if (!open(wanted, target > 0 ? target : 0)) {
@@ -1926,6 +1940,7 @@ void FfmpegTapInput::worker()
                 continue;
             }
             openUrl = wanted;
+            qDebug() << "Visualizer tap: decoding" << openUrl << "from" << target << "ms";
             continue;
         }
 
@@ -2018,3 +2033,8 @@ void AudioVisualizer::followPlayback(qint64 positionMs, bool playing)
     m_tapPlaying = playing;
 }
 #endif
+
+auto AudioVisualizer::tapMedia() const -> QUrl
+{
+    return m_tapUrl;
+}
