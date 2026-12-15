@@ -1,0 +1,104 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Quester as a launchd job: the Apple-native way to give a GUI program an
+  environment, because a program started by launchd inherits the job's
+  EnvironmentVariables instead of a shell's.
+
+  Install it with puredarwin/install-launch-agent.sh, which fills in the
+  @PLACEHOLDERS@ from the account that runs it; start the job with
+  `launchctl start net.helltop.quester`.
+
+  Every variable below is one PureDarwin needs and a desktop session does not
+  supply.  The Argon session (see /usr/libexec/argon-session) exports
+  HOME/USER/PATH/WAYLAND_DISPLAY/XDG_RUNTIME_DIR for the compositor and the
+  Dock, and that is where the Qt variables stop: PD has no GL driver for the
+  bundled Qt, no AVFoundation multimedia backend and no qqc2-desktop-style, so
+  without QT_QUICK_BACKEND / QT_MEDIA_BACKEND / QT_QUICK_CONTROLS_STYLE the app
+  either renders nothing or cannot load main.qml at all.  Quester derives the
+  same defaults itself (src/main.cpp, applyPureDarwinEnvironment), so this job
+  is not required to run the app; it is the authoritative override, and it is
+  what a Qt program without that logic needs.
+
+  Verified against PureDarwin 2026.12 / launchd as root: EnvironmentVariables
+  and UserName are honoured (the job ran as uid 501 with the listed Qt
+  settings); `launchctl bootstrap gui/501` is not - that domain does not exist
+  there, which is why this file is loaded with `launchctl load -F`.
+-->
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>net.helltop.quester</string>
+
+	<!-- The console user: Quester keeps its library, presets and cache under
+	     its own HOME, and the compositor socket is reachable by that uid. -->
+	<key>UserName</key>
+	<string>@USER@</string>
+	<key>GroupName</key>
+	<string>@GROUP@</string>
+
+	<key>ProgramArguments</key>
+	<array>
+		<string>@QUESTER_BIN@</string>
+		<!-- launchd tracks the job, so it must not fork itself away: without
+		     this the parent exits and launchd sees the job die at once. -->
+		<string>--no-detach</string>
+	</array>
+
+	<key>EnvironmentVariables</key>
+	<dict>
+		<!-- the session -->
+		<key>HOME</key>
+		<string>@HOME@</string>
+		<key>USER</key>
+		<string>@USER@</string>
+		<key>LOGNAME</key>
+		<string>@USER@</string>
+		<key>PATH</key>
+		<string>/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+		<key>XDG_RUNTIME_DIR</key>
+		<string>@RUNTIME_DIR@</string>
+		<key>WAYLAND_DISPLAY</key>
+		<string>@WAYLAND_DISPLAY@</string>
+
+		<!-- Qt: Wayland QPA, software raster (no GPU driver), live xkb data -->
+		<key>QT_QPA_PLATFORM</key>
+		<string>wayland</string>
+		<key>QT_QUICK_BACKEND</key>
+		<string>software</string>
+		<key>XKB_CONFIG_ROOT</key>
+		<string>/usr/share/X11/xkb</string>
+
+		<!-- Qt Multimedia: PD has no AVFoundation, ffmpeg is the only plugin -->
+		<key>QT_MEDIA_BACKEND</key>
+		<string>ffmpeg</string>
+
+		<!-- Controls style: org.kde.desktop is absent from the bundle, and
+		     these align the Material defaults with Quester's dark palette -->
+		<key>QUESTER_NO_PLATFORM_THEME</key>
+		<string>1</string>
+		<key>QT_QUICK_CONTROLS_STYLE</key>
+		<string>Material</string>
+		<key>QT_QUICK_CONTROLS_MATERIAL_THEME</key>
+		<string>Dark</string>
+		<key>QT_QUICK_CONTROLS_MATERIAL_ACCENT</key>
+		<string>#0078d4</string>
+		<key>QT_QUICK_CONTROLS_MATERIAL_FOREGROUND</key>
+		<string>#ffffff</string>
+	</dict>
+
+	<!-- On demand: the Dock or `launchctl start` brings it up, and a crash
+	     stays down rather than looping. -->
+	<key>RunAtLoad</key>
+	<false/>
+	<key>KeepAlive</key>
+	<false/>
+
+	<key>WorkingDirectory</key>
+	<string>@HOME@</string>
+	<key>StandardOutPath</key>
+	<string>@LOG_PATH@</string>
+	<key>StandardErrorPath</key>
+	<string>@LOG_PATH@</string>
+</dict>
+</plist>

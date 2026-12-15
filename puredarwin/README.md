@@ -1,0 +1,70 @@
+# Quester on PureDarwin
+
+PureDarwin is a Darwin kernel and Apple userland without Apple's frameworks,
+drivers or WindowServer. The desktop (Argon: `neuswc` + Dock + pddecor +
+Finder) is a Wayland session started by the launchd job
+`org.puredarwin.argon` through `/usr/libexec/argon-session`, which re-execs
+itself via `/usr/libexec/gui-session` so the session runs in a launchd domain.
+
+A program started from that desktop therefore inherits `HOME`, `USER`, `PATH`,
+`WAYLAND_DISPLAY` (`/var/run/user/0/wayland-0`, the compositor owner is root)
+and `XDG_RUNTIME_DIR`, and nothing else. That is enough for a Wayland client in
+general, and not enough for a bundled Qt on PureDarwin:
+
+| Variable | Why PureDarwin needs it | Symptom without it |
+| --- | --- | --- |
+| `QT_QPA_PLATFORM=wayland` | there is no Cocoa platform plugin in the bundle | falls back to another QPA plugin |
+| `QT_QUICK_BACKEND=software` | no GPU driver for the emulated display | window paints nothing |
+| `XKB_CONFIG_ROOT=/usr/share/X11/xkb` | PD's `libxkbcommon` was packaged with a dead `/nix/store` keymap root | no keyboard |
+| `QT_MEDIA_BACKEND=ffmpeg` | no AVFoundation, and the ffmpeg plugin is the only one shipped | **silence** |
+| `QT_QUICK_CONTROLS_STYLE=Material` | `org.kde.desktop` (qqc2-desktop-style) is not in the bundle | `QQmlApplicationEngine failed to load component`, no window |
+| `QUESTER_NO_PLATFORM_THEME=1`, `QT_QUICK_CONTROLS_MATERIAL_*` | no platform theme, so no system palette to inherit | palette comes from style defaults |
+
+## Two ways to get them
+
+**The app asks for them itself** (preferred). `src/main.cpp` detects
+PureDarwin through `ProductName` in
+`/System/Library/CoreServices/SystemVersion.plist` — Apple's builds never report
+it, while `kern.osproductversion` says `26.5` and is no help — and applies the
+same defaults as the wrapper, only where the variable is still empty. A
+double-click on the Dock tile needs no setup.
+
+**launchd gives them to the job.** `install-launch-agent.sh` renders
+`net.helltop.quester.plist.in` for the current account and loads it, so the
+process comes up with the environment from the plist rather than from a shell:
+
+```sh
+./install-launch-agent.sh --print     # render only, write nothing
+./install-launch-agent.sh             # install + load
+./install-launch-agent.sh --start     # ... and start now
+./install-launch-agent.sh --remove    # unload + delete
+launchctl start net.helltop.quester   # later, from the shell or a Dock tile
+```
+
+The `DMG` also carries `run-quester.sh`, which exports the same variables and
+execs the bundle; it wins over the app's own defaults because both only fill in
+what is unset.
+
+## What was verified on PD 2026.12 (`launchd` as shipped)
+
+- `EnvironmentVariables` and `UserName` in a plist are honoured: a job declared
+  `UserName=user` ran as uid 501 with the listed Qt variables, and it played
+  audio, while the same bundle binary launched from the desktop with no Qt
+  variables was silent and, before the style guard, failed to load `main.qml`.
+- `/Library/LaunchAgents` does not exist in the image; create it. launchd
+  refuses a plist that is not root-owned (`Dubious ownership on file
+  (skipping)`), so chown root:wheel and chmod 644 before loading.
+- `launchctl bootstrap gui/501` fails (`Bootstrap failed: 5: Input/output
+  error`) and `launchctl setenv` from an ssh session fails (`Socket is not
+  connected`): there is no reachable per-user GUI domain. Load with
+  `launchctl load -F` in the system domain and drop privileges through
+  `UserName`. Domain `setenv` does reach jobs loaded afterwards, but not the
+  running session, and it sets no `HOME`, so prefer the job's own
+  `EnvironmentVariables`.
+- A launchd job gets no `HOME`; PD's accounts are in directoryservice, so
+  `/etc/passwd` does not list them. The installer reads the home directory from
+  `/var/db/dslocal/nodes/Default/users.passwd` (world-readable, passwd format).
+- `plutil`, `iconutil`, `timeout`, `setsid`, GNU `sort -h` and BSD
+  `grep \|`-alternation are absent or different; the scripts here avoid them.
+- Quester daemonizes by default. A launchd job must run it with `--no-detach`
+  or launchd sees the job die the moment it starts.
