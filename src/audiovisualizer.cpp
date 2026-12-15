@@ -1816,7 +1816,12 @@ void FfmpegTapInput::worker()
         // swresample holds a partial frame of its own; after a jump that would be
         // samples from the old position, so start it over rather than flushing.
         swr_free(&resample);
-        attachResampler("after seek");
+        if (!attachResampler("after seek")) {
+            // Without a resampler nothing can be emitted; dropping the input makes
+            // the loop reopen the stream from the position the player reports.
+            release();
+            return;
+        }
         emittedMs = ms;
     };
 
@@ -1871,6 +1876,8 @@ void FfmpegTapInput::worker()
     };
 
     auto emitFrame = [&](AVFrame *decoded) -> bool {
+        if (!resample)
+            return false;
         const int room = decoded->nb_samples + 256;
         QByteArray pcm(room * 2 * sizeof(int16_t), Qt::Uninitialized);
         uint8_t *data = reinterpret_cast<uint8_t *>(pcm.data());
