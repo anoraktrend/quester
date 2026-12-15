@@ -1442,6 +1442,28 @@ Kirigami.ApplicationWindow {
             objectName: "coverFlow"
             property string viewMode: startViewMode === "flow" ? "tracks" : (startViewMode || "tracks")
             property string playlistReturnView: "libraryView"
+            // Where Back returns to. One slot, in memory only: the view tree is two
+            // levels deep, so a stack would never reach a second frame.
+            property string previousView: ""
+
+            // Navigate to a view, remembering where the user came from. Going to the
+            // library root clears the slot: there is nothing to back out of again.
+            function goView(name) {
+                if (name === state)
+                    return
+                previousView = name === "libraryView" ? "" : state
+                state = name
+            }
+
+            // Leave the current view for the one it was reached from. The slot is
+            // consumed, so a second Back falls through to the library.
+            function goBack() {
+                var target = previousView || "libraryView"
+                previousView = ""
+                state = target
+                if (state !== "albumDetailView")
+                    albumDetailView.selectedAlbum = null
+            }
             // Text of the "Filter current view" field (owned here so
             // refreshLibraryModeData can always read it)
             property string libraryFilter: ""
