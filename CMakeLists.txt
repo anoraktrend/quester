@@ -303,9 +303,9 @@ if(ANDROID)
         src/audiovisualizer_android.cpp)
     # Breeze icon theme + Material Symbols font ship as APK assets under
     # android/assets (androiddeployqt copies package-source assets/ into the
-    # APK). The breeze tree is extracted from the committed tarball so the
-    # repo stays small (see android/extract-assets.sh; android/assets/icons
-    # is gitignored).
+    # APK). The tree comes from the pinned vendor/breeze-icons submodule, with
+    # the committed tarball as fallback (see android/extract-assets.sh;
+    # android/assets/icons is gitignored).
     execute_process(COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/android/extract-assets.sh"
         "${CMAKE_CURRENT_SOURCE_DIR}/android"
         RESULT_VARIABLE extract_assets_result)

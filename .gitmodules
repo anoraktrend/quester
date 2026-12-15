@@ -2,3 +2,6 @@
 	path = vendor/gist
 	url = https://github.com/anoraktrend/Gist
 
+[submodule "vendor/breeze-icons"]
+	path = vendor/breeze-icons
+	url = https://github.com/KDE/breeze-icons.git

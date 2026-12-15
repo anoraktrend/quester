@@ -1,21 +1,28 @@
 #!/bin/bash
-# Extract the Breeze icon theme into the APK assets dir (android/assets/icons/breeze)
-# from the committed tarball. Run by CMake at configure time on Android builds.
+# Extract the Breeze icon theme into the APK assets dir (android/assets/icons/breeze).
+# The theme comes from the vendor/breeze-icons submodule, pinned to a release tag, so the
+# version is a git fact rather than a file; the committed tarball is the fallback for a
+# tree cloned without --recurse-submodules. Run by CMake at configure time on Android.
 # Usage: extract-assets.sh <android-package-source-dir>
 set -euo pipefail
 SRC_DIR="$1"
-TARBALL="$SRC_DIR/breeze-icons-"*.tar.xz
 OUT="$SRC_DIR/assets/icons/breeze"
 if [ -f "$OUT/index.theme" ]; then
     exit 0 # already extracted
 fi
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
-tar -xf $TARBALL -C "$WORK"
-TOP=$(echo "$WORK"/breeze-icons-*)
+SUBMODULE=$(readlink -f "$SRC_DIR/../vendor/breeze-icons/icons")
+if [ -d "$SUBMODULE/actions" ]; then
+    ICONS="$SUBMODULE"
+else
+    tar -xf $SRC_DIR/breeze-icons-*.tar.xz -C "$WORK"
+    TOP=$(echo "$WORK"/breeze-icons-*)
+    ICONS="$TOP/icons"
+fi
 mkdir -p "$OUT"
 for d in actions animations applets apps categories devices emblems emotes mimetypes places preferences status; do
-    cp -r "$TOP/icons/$d" "$OUT/$d"
+    cp -r "$ICONS/$d" "$OUT/$d"
 done
 python3 - "$OUT" <<'PYEOF'
 import os, sys
@@ -46,4 +53,4 @@ with open(os.path.join(root, "index.theme"), "w") as f:
     f.write("Directories=" + ",".join(dirs) + "\n\n")
     f.write("\n".join(sections))
 PYEOF
-echo "extract-assets: breeze theme -> $OUT"
+echo "extract-assets: breeze theme from $ICONS -> $OUT"
