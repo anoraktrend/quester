@@ -46,6 +46,32 @@ The `DMG` also carries `run-quester.sh`, which exports the same variables and
 execs the bundle; it wins over the app's own defaults because both only fill in
 what is unset.
 
+## The visualizer view
+
+Two things that work on Linux or macOS have no answer here, so the view needed a
+source and the artwork needed a renderer.
+
+**Samples.** `CoreAudioInput` taps the *input* bus of the default input device
+(`setupAudioTap`), and PureDarwin has no capture device at all: the tap call
+fails, the analyser sees silence, and the bars sit flat. There is no PulseAudio
+sink monitor or PipeWire to record from either. What the platform does have is
+the stream the player is already decoding, so `FfmpegTapInput` opens that same
+URL with libav, resamples to the analyser's s16/stereo/44100, and paces itself
+against `QMediaPlayer::position()` — a frame or two ahead, re-seeking when the
+player jumps. The CoreAudio path stays first; the tap only takes over when it
+reports that no tap came up, so real macOS keeps recording system audio. Building
+without libav (`libavutil >= 57`, i.e. FFmpeg 7 or later) leaves the tap out and
+keeps every other source.
+
+**Artwork.** The backdrop is two `MultiEffect` passes, and a shader effect paints
+nothing on the software scene graph — the view was bars over an empty page. The
+bundle's Qt is now configured with `FEATURE_vulkan=ON`, which reaches the host
+GPU through PD's Vulkan loader and virtio-gpu (`venus`), so the effects render;
+`main.cpp` only asks for the RHI it can get, because Qt exits fatally on an
+unavailable `QSG_RHI_BACKEND`. `VisualizerView.qml` still keeps a fallback for a
+Qt without Vulkan: it scales up the artwork's own thumbnail instead of blurring
+it, and that path is what the offscreen tests exercise.
+
 ## What was verified on PD 2026.12 (`launchd` as shipped)
 
 - `EnvironmentVariables` and `UserName` in a plist are honoured: a job declared
