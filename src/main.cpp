@@ -46,6 +46,7 @@
 #include <QQuickWindow>
 #include <QtQuickControls2/QQuickStyle>
 #include <QStandardPaths>
+#include <QLibraryInfo>
 #include <QUrl>
 #include <QtGlobal>
 #if !defined(__APPLE__) && !defined(__ANDROID__)
@@ -226,6 +227,78 @@ void myMessageHandler(QtMsgType type, const QMessageLogContext &context, const Q
     }
 }
 
+#ifdef __APPLE__
+// PureDarwin is a Darwin *kernel* with neither Apple's frameworks (no
+// AVFoundation media backend, no Cocoa/WindowServer) nor its Drivers: the
+// desktop is a Wayland session (neuswc) started by a launchd job that a
+// Dock/Finder launch does not inherit, so a bundle started that way gets HOME,
+// USER and PATH only.  Everything pdqt/run-quester.sh exports is therefore
+// re-derived here - in the same order, and only where the caller left the
+// variable empty - so the bundle is self-contained.  PureDarwin reports
+// ProductName "PureDarwin" in SystemVersion.plist; Apple's builds never do.
+bool runningOnPureDarwin()
+{
+    static const bool detected = [] {
+        QFile file(QStringLiteral("/System/Library/CoreServices/SystemVersion.plist"));
+        return file.open(QIODevice::ReadOnly)
+            && file.readAll().contains("PureDarwin");
+    }();
+    return detected;
+}
+
+void setEnvIfUnset(const char *name, const QByteArray &value)
+{
+    if (qEnvironmentVariableIsEmpty(name))
+        qputenv(name, value);
+}
+
+void applyPureDarwinEnvironment()
+{
+    // A Wayland socket is the only thing here that cannot be invented: take the
+    // live one and derive the runtime dir from it rather than hardcoding a uid.
+    QString socket;
+    QString runtimeDir;
+    const QDir users(QStringLiteral("/var/run/user"));
+    const QStringList uids = users.entryList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name);
+    for (const QString &uid : uids) {
+        const QDir dir(users.filePath(uid));
+        const QStringList sockets
+            = dir.entryList({QStringLiteral("wayland-*")}, QDir::Files, QDir::Name);
+        if (!sockets.isEmpty()) {
+            socket = dir.absoluteFilePath(sockets.first());
+            runtimeDir = dir.absolutePath();
+            break;
+        }
+    }
+    if (socket.isEmpty()) {
+        // No compositor: leave the display variables alone and let Qt report
+        // which platform plugin it fell back to.
+        qWarning("quester: no Wayland socket under /var/run/user - PureDarwin's "
+                 "compositor is not running for this user");
+    } else {
+        setEnvIfUnset("XDG_RUNTIME_DIR", runtimeDir.toUtf8());
+        setEnvIfUnset("WAYLAND_DISPLAY", socket.toUtf8());
+    }
+
+    setEnvIfUnset("QT_QPA_PLATFORM", "wayland");
+    // No GPU driver for the emulated display: Qt Quick renders offscreen.
+    setEnvIfUnset("QT_QUICK_BACKEND", "software");
+    // PD's libxkbcommon was packaged with a dead /nix/store keymap root.
+    if (QFileInfo::exists(QStringLiteral("/usr/share/X11/xkb")))
+        setEnvIfUnset("XKB_CONFIG_ROOT", "/usr/share/X11/xkb");
+    // There is no AVFoundation backend on PD; the ffmpeg plugin is the only one
+    // shipped in the bundle.
+    setEnvIfUnset("QT_MEDIA_BACKEND", "ffmpeg");
+    // No Qt Quick Controls platform theme, so align the style defaults with
+    // Quester's own palette (noPlatformTheme makes QML draw its fallback colors).
+    setEnvIfUnset("QUESTER_NO_PLATFORM_THEME", "1");
+    setEnvIfUnset("QT_QUICK_CONTROLS_STYLE", "Material");
+    setEnvIfUnset("QT_QUICK_CONTROLS_MATERIAL_THEME", "Dark");
+    setEnvIfUnset("QT_QUICK_CONTROLS_MATERIAL_ACCENT", "#0078d4");
+    setEnvIfUnset("QT_QUICK_CONTROLS_MATERIAL_FOREGROUND", "#ffffff");
+}
+#endif
+
 auto main(int argc, char *argv[]) -> int
 {
     // Command-line argument parsing
@@ -324,12 +397,13 @@ auto main(int argc, char *argv[]) -> int
     g_isDetached = shouldDetach;
 
 #ifdef __APPLE__
-    // Craft's FFmpeg multimedia plugin is linked against a nonexistent system
-    // libvpx and cannot load; use the native AVFoundation backend instead.
-    // PureDarwin has no AVFoundation backend at all, so an explicit
-    // QT_MEDIA_BACKEND from the environment has to win.
-    if (qEnvironmentVariableIsEmpty("QT_MEDIA_BACKEND"))
+    if (runningOnPureDarwin()) {
+        applyPureDarwinEnvironment();
+    } else if (qEnvironmentVariableIsEmpty("QT_MEDIA_BACKEND")) {
+        // Craft's FFmpeg multimedia plugin is linked against a nonexistent
+        // system libvpx and cannot load; use the native AVFoundation backend.
         qputenv("QT_MEDIA_BACKEND", "darwin");
+    }
 #endif
 #ifdef Q_OS_ANDROID
     // Breeze icons + the Material Symbols font ship inside the APK; make the
@@ -502,9 +576,17 @@ auto main(int argc, char *argv[]) -> int
 
 #ifndef Q_OS_ANDROID
     // org.kde.desktop comes from qqc2-desktop-style, which is not part of the
-    // Android packages; Android uses the default Qt Quick Controls style.
+    // Android packages; Android uses the default Qt Quick Controls style.  Where
+    // the module is absent - a bundled build that ships Kirigami without
+    // qqc2-desktop-style, e.g. PureDarwin - naming it as the style makes
+    // QQmlApplicationEngine fail to load *any* Qt Quick Controls component
+    // ("module \"org.kde.desktop\" is not installed"), so the window never
+    // appears.  Only ask for a style that can actually be resolved.
     if (qEnvironmentVariableIsEmpty("QT_QUICK_CONTROLS_STYLE")) {
-        QQuickStyle::setStyle("org.kde.desktop");
+        const QString moduleDir = QLibraryInfo::path(QLibraryInfo::QmlImportsPath)
+            + QStringLiteral("/org/kde/desktop");
+        if (QFileInfo::exists(moduleDir + QStringLiteral("/qmldir")))
+            QQuickStyle::setStyle("org.kde.desktop");
     }
 #endif
 
