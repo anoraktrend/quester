@@ -1,8 +1,23 @@
 [Desktop Entry]
+# Installed into ${KDE_INSTALL_APPDIR} (share/applications) on Linux only.
+# Keys that must stay in sync with the code / build:
+#   Exec/TryExec  -> the CMake executable target `quester` (KDE_INSTALL_BINDIR)
+#   Icon          -> share/icons/hicolor/scalable/apps/quester.svg, installed from
+#                    resources/Quester.svg with a lowercase RENAME
+#   StartupWMClass-> WM_CLASS reported by the Qt xcb plugin, measured under Xvfb:
+#                    res_name "quester" (argv[0]), res_class "Quester"
+#                    (QCoreApplication::applicationName())
+Type=Application
 Name=Quester
-Comment=A QML client for MPD
+GenericName=Music Player
+Comment=Play your local and Jellyfin music library with a live visualizer
+Keywords=music;player;album;artist;playlist;queue;jellyfin;visualizer;scrobbling;lastfm;listenbrainz;
 Exec=quester
+TryExec=quester
 Icon=quester
 Terminal=false
-Type=Application
-Categories=AudioVideo;Audio;
+StartupNotify=true
+StartupWMClass=Quester
+# AudioVideo is the main category; the rest are registered additional
+# categories and improve discoverability in KDE/GNOME app menus.
+Categories=Qt;KDE;AudioVideo;Audio;Music;Player;

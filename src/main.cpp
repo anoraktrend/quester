@@ -340,6 +340,16 @@ auto main(int argc, char *argv[]) -> int
     app.setOrganizationName(QStringLiteral("Quester"));
     app.setOrganizationDomain(QStringLiteral("helltop.net"));
     app.setApplicationName(QStringLiteral("Quester"));
+#ifndef Q_OS_ANDROID
+    // Pin the desktop-entry identity to the file we install
+    // (share/applications/quester.desktop).  Left alone, Qt builds the Wayland
+    // app_id from organizationDomain + applicationName instead: measured with
+    // WAYLAND_DEBUG=1 against a nested compositor it sent
+    // xdg_toplevel.set_app_id("net.helltop.quester"), and a compositor matches
+    // an app_id against <app_id>.desktop, so it found no entry at all and had to
+    // guess the window's icon/launch action from heuristics.
+    app.setDesktopFileName(QStringLiteral("quester"));
+#endif
 
 #ifdef Q_OS_ANDROID
     // Icon theme: Breeze, packed into the APK assets (android/assets/icons).
