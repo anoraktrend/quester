@@ -90,8 +90,13 @@ DBusService::DBusService(MediaPlayerManager *player, QueueManager *queue, Playli
     // This follows the convention: org.mpris.MediaPlayer2.<application_name>
     QString serviceName = "org.mpris.MediaPlayer2.quester";
     if (!m_connection.registerService(serviceName)) {
-        // If the well-known name is taken, try with PID suffix as a unique name
-        serviceName = QString("org.mpris.MediaPlayer2.quester.%1").arg(QCoreApplication::applicationPid());
+        // If the well-known name is taken, MPRIS says a second instance advertises
+        // itself as org.mpris.MediaPlayer2.<name>.process<pid>.  The name must start
+        // with a letter - a bare pid is not a valid bus name element, and the daemon
+        // rejects the registration ("The name is not a valid well-known name"), which
+        // leaves the extra instance invisible to media keys rather than secondary.
+        serviceName = QString("org.mpris.MediaPlayer2.quester.process%1")
+                          .arg(QCoreApplication::applicationPid());
         if (!m_connection.registerService(serviceName)) {
             qWarning() << "Failed to register MPRIS service on D-Bus:" << m_connection.lastError().message();
         } else {
