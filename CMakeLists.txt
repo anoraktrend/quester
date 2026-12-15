@@ -100,6 +100,17 @@ if(PkgConfig_FOUND)
     pkg_check_modules(LIBUNWIND QUIET IMPORTED_TARGET libunwind)
 endif()
 
+# libav is optional: it gives the visualizer a source on a platform that has no
+# loopback capture to tap (PureDarwin has no input device, no PulseAudio and no
+# PipeWire) by decoding the track that is already playing.  Without ffmpeg's
+# development files the feature is simply left out and the tap-based sources are
+# the only ones available.
+if(PkgConfig_FOUND AND NOT ANDROID)
+    # libavutil 57 is FFmpeg 5.1, the first release whose AVFrame exposes
+    # best_effort_timestamp as a public field (the accessor is gone in FFmpeg 7).
+    pkg_check_modules(LIBAV QUIET IMPORTED_TARGET libavformat libavcodec libavutil>=57 libswresample)
+endif()
+
 # Linux audio (PulseAudio/PipeWire)
 if(UNIX AND NOT APPLE AND NOT ANDROID)
     pkg_check_modules(PULSEAUDIO REQUIRED IMPORTED_TARGET libpulse)
@@ -431,6 +442,12 @@ if(TARGET PkgConfig::LIBUNWIND)
     message(STATUS "Using libunwind for crash backtraces")
     target_link_libraries(quester PRIVATE PkgConfig::LIBUNWIND)
     target_compile_definitions(quester PRIVATE QUESTER_USE_LIBUNWIND)
+endif()
+
+if(TARGET PkgConfig::LIBAV)
+    message(STATUS "Using libav for the visualizer's decoded-audio source")
+    target_link_libraries(quester PRIVATE PkgConfig::LIBAV)
+    target_compile_definitions(quester PRIVATE QUESTER_HAVE_LIBAV)
 endif()
 
 # =============================================================================

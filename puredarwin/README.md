@@ -14,7 +14,8 @@ general, and not enough for a bundled Qt on PureDarwin:
 | Variable | Why PureDarwin needs it | Symptom without it |
 | --- | --- | --- |
 | `QT_QPA_PLATFORM=wayland` | there is no Cocoa platform plugin in the bundle | falls back to another QPA plugin |
-| `QT_QUICK_BACKEND=software` | no GPU driver for the emulated display | window paints nothing |
+| `QT_QUICK_BACKEND=software` | only when the bundled Qt has no Vulkan; the app picks this itself | window paints nothing |
+| `QSG_RHI_BACKEND=vulkan` | PD's Vulkan loader drives the host GPU through virtio-gpu (`venus`), which is what makes `MultiEffect` — the visualizer's blurred artwork — render at all | effects are skipped, and on older builds the window can fail to initialise |
 | `XKB_CONFIG_ROOT=/usr/share/X11/xkb` | PD's `libxkbcommon` was packaged with a dead `/nix/store` keymap root | no keyboard |
 | `QT_MEDIA_BACKEND=ffmpeg` | no AVFoundation, and the ffmpeg plugin is the only one shipped | **silence** |
 | `QT_QUICK_CONTROLS_STYLE=Material` | `org.kde.desktop` (qqc2-desktop-style) is not in the bundle | `QQmlApplicationEngine failed to load component`, no window |

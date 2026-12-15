@@ -12,13 +12,15 @@
   Every variable below is one PureDarwin needs and a desktop session does not
   supply.  The Argon session (see /usr/libexec/argon-session) exports
   HOME/USER/PATH/WAYLAND_DISPLAY/XDG_RUNTIME_DIR for the compositor and the
-  Dock, and that is where the Qt variables stop: PD has no GL driver for the
-  bundled Qt, no AVFoundation multimedia backend and no qqc2-desktop-style, so
-  without QT_QUICK_BACKEND / QT_MEDIA_BACKEND / QT_QUICK_CONTROLS_STYLE the app
-  either renders nothing or cannot load main.qml at all.  Quester derives the
-  same defaults itself (src/main.cpp, applyPureDarwinEnvironment), so this job
-  is not required to run the app; it is the authoritative override, and it is
-  what a Qt program without that logic needs.
+  Dock, and that is where the Qt variables stop: PD has no AVFoundation
+  multimedia backend and no qqc2-desktop-style, so without QT_MEDIA_BACKEND /
+  QT_QUICK_CONTROLS_STYLE the app is silent or cannot load main.qml at all.
+  Quester derives the same defaults itself (src/main.cpp,
+  applyPureDarwinEnvironment), so this job is not required to run the app; it is
+  the authoritative override, and it is what a Qt program without that logic
+  needs.  The Qt Quick scene graph is deliberately not pinned here: PD has a
+  Vulkan loader (venus, i.e. the host GPU) but the backend has to match how the
+  bundled Qt was configured, which only the app knows.
 
   Verified against PureDarwin 2026.12 / launchd as root: EnvironmentVariables
   and UserName are honoured (the job ran as uid 501 with the listed Qt
@@ -61,11 +63,12 @@
 		<key>WAYLAND_DISPLAY</key>
 		<string>@WAYLAND_DISPLAY@</string>
 
-		<!-- Qt: Wayland QPA, software raster (no GPU driver), live xkb data -->
+		<!-- Qt: Wayland QPA, live xkb data.  The Qt Quick backend is left to the
+		     app, which uses the Vulkan RHI when this bundle's Qt has it (PD's venus
+		     driver draws on the host GPU) and the software raster when it does not.
+		     Setting it here would take that choice away. -->
 		<key>QT_QPA_PLATFORM</key>
 		<string>wayland</string>
-		<key>QT_QUICK_BACKEND</key>
-		<string>software</string>
 		<key>XKB_CONFIG_ROOT</key>
 		<string>/usr/share/X11/xkb</string>
 

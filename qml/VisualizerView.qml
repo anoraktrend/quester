@@ -26,6 +26,11 @@ Item {
     property color fallbackColor: palette.text
     property real barOpacity: 1
     property alias settings: visualizerSettings
+    // The album-art backdrop is drawn with two MultiEffect passes.  Shader effects
+    // need an accelerated scene graph; on the software backend they render nothing,
+    // which leaves the view with bars floating on the page colour.  The fallback is
+    // the same two layers drawn directly.
+    property bool _shaderEffects: GraphicsInfo.api !== GraphicsInfo.Software
 
     property var gradientColors: ({})
 
@@ -171,8 +176,10 @@ Item {
         id: bg
 
         anchors.fill: parent
-        source: root.albumArt
-        visible: false
+        source: root._shaderEffects ? root.albumArt : ""
+        visible: !root._shaderEffects
+        // Its own opacity stands in for the effect's brightness reduction.
+        opacity: 0.7
         z: -1
         fillMode: Image.PreserveAspectFit
     }
@@ -181,9 +188,25 @@ Item {
         id: vizBgSource
 
         anchors.fill: parent
-        source: root.albumArt
+        source: root._shaderEffects ? root.albumArt : ""
         visible: false
         fillMode: Image.PreserveAspectCrop
+    }
+
+    // The blurred backdrop without a shader: draw the same artwork cropped, but
+    // from a thumbnail.  Scaling a 48px image up with the bilinear filter is a
+    // heavy blur, which is what the effect pass produces here.
+    Image {
+        id: softwareBlurBg
+
+        anchors.fill: parent
+        source: root.albumArt
+        sourceSize: Qt.size(48, 48)
+        visible: !root._shaderEffects
+        opacity: 0.5
+        smooth: true
+        fillMode: Image.PreserveAspectCrop
+        z: -2
     }
 
     MultiEffect {
@@ -194,14 +217,14 @@ Item {
         blur: 1
         saturation: 0.8
         brightness: -0.5
-        visible: true
+        visible: root._shaderEffects
     }
 
     MultiEffect {
         anchors.fill: parent
         source: bg
         brightness: -0.3
-        visible: true
+        visible: root._shaderEffects
     }
 
     Canvas {

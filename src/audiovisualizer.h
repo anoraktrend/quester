@@ -28,6 +28,8 @@
 #endif
 #include <QColor>
 #include <QVariantList>
+#include <QUrl>
+#include <memory>
 #include <thread>
 #include <atomic>
 #include <vector>
@@ -189,6 +191,9 @@ public:
     auto operator=(CoreAudioInput &&) -> CoreAudioInput & = delete;
     void start() override;
     void stop() override;
+    // False when the tap could not be created, which is how AudioVisualizer::start()
+    // knows to fall back to a decoded source.
+    [[nodiscard]] auto running() const -> bool { return m_isRunning; }
 
 private:
     static OSStatus audioTapCallback(void *inClientData, AudioUnitRenderActionFlags *ioActionFlags, const AudioTimeStamp *inTimeStamp, UInt32 inBusNumber, UInt32 inNumberFrames, AudioBufferList *ioData);
@@ -199,6 +204,38 @@ private:
     AudioComponent m_remoteIOComponent = nullptr;
     bool m_isRunning = false;
     AudioStreamBasicDescription m_streamFormat;
+};
+#endif
+
+#ifdef QUESTER_HAVE_LIBAV
+// Visualizer source for a platform that has nothing to tap.  PureDarwin carries
+// no capture device, so CoreAudioInput cannot be set up, and it has neither a
+// PulseAudio sink monitor nor PipeWire; the only audio a client can read there is
+// the stream it is already playing.  This input decodes that stream with libav
+// (the same library the ffmpeg media plugin uses) and emits its PCM at the
+// player's pace, so the bars follow the music without any system loopback.
+class FfmpegTapInput : public AudioInput
+{
+    Q_OBJECT
+public:
+    explicit FfmpegTapInput(QObject *parent = nullptr);
+    ~FfmpegTapInput() override;
+    FfmpegTapInput(const FfmpegTapInput &) = delete;
+    auto operator=(const FfmpegTapInput &) -> FfmpegTapInput & = delete;
+    FfmpegTapInput(FfmpegTapInput &&) = delete;
+    auto operator=(FfmpegTapInput &&) -> FfmpegTapInput & = delete;
+    void start() override;
+    void stop() override;
+
+    // Main-thread entry points, driven by the player's signals.
+    void setMedia(const QUrl &url, qint64 positionMs);
+    void follow(qint64 positionMs, bool playing);
+
+private:
+    void worker();
+
+    struct Private;
+    std::unique_ptr<Private> d;
 };
 #endif
 
@@ -253,6 +290,12 @@ public slots:
     void start();
     void stop();
 
+    // Feeds the decoded-PCM source: which track is playing and where the player
+    // is on it.  Ignored by the tap-based sources, so the caller does not have to
+    // know which one is active.
+    void setTapMedia(const QUrl &url, qint64 positionMs);
+    void followPlayback(qint64 positionMs, bool playing);
+
 
 private slots:
     void onDataReady(const QByteArray &data);
@@ -287,6 +330,12 @@ private:
     std::unique_ptr<Gist<double>> m_gist;
 
     AudioInput *m_input{nullptr};
+    // What the player is doing, kept for the decoded source: it is created when
+    // the view opens, which is usually after playback started, so it needs the
+    // last known media and position rather than only the next change.
+    QUrl m_tapUrl;
+    qint64 m_tapPositionMs = 0;
+    bool m_tapPlaying = false;
     std::vector<qreal> m_magnitudes;
     std::vector<double> m_smoothBuffer;
     std::vector<double> m_bars;

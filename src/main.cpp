@@ -21,6 +21,7 @@
 #include "models/qqueuemodel.h"
 #include "models/qplaylistmodel.h"
 #include <QFileInfo>
+#include <QtGui/qtgui-config.h>
 #include <QApplication>
 #include <QElapsedTimer>
 #include <QFontDatabase>
@@ -252,6 +253,23 @@ void setEnvIfUnset(const char *name, const QByteArray &value)
         qputenv(name, value);
 }
 
+// Qt Quick's shader effects (MultiEffect: the visualizer's blurred artwork, the
+// dialog's dim blur) need an accelerated scene graph.  PureDarwin has no OpenGL,
+// but it does ship a Vulkan loader with the venus driver, which draws on the host
+// GPU through virtio-gpu, and a lavapipe software driver behind the same loader.
+// Whichever Qt was configured without, asking for it is fatal - Qt prints
+// "Failed to initialize graphics backend" and exits instead of falling back - so
+// the choice is made from what this build actually has.
+bool vulkanSceneGraphAvailable()
+{
+#if QT_CONFIG(vulkan)
+    return QFileInfo::exists(QStringLiteral("/usr/lib/libvulkan.1.dylib"))
+        || QFileInfo::exists(QStringLiteral("/usr/lib/libvulkan.dylib"));
+#else
+    return false;
+#endif
+}
+
 void applyPureDarwinEnvironment()
 {
     // Find the compositor without listing directories: /var/run/user/<other uid>
@@ -298,8 +316,14 @@ void applyPureDarwinEnvironment()
     }
 
     setEnvIfUnset("QT_QPA_PLATFORM", "wayland");
-    // No GPU driver for the emulated display: Qt Quick renders offscreen.
-    setEnvIfUnset("QT_QUICK_BACKEND", "software");
+    if (vulkanSceneGraphAvailable()) {
+        // Shader effects work, and the scene graph runs on the host GPU.
+        setEnvIfUnset("QSG_RHI_BACKEND", "vulkan");
+    } else {
+        // This Qt was built without Vulkan (or the machine has no loader): the
+        // software raster is the only backend left, and shader effects are skipped.
+        setEnvIfUnset("QT_QUICK_BACKEND", "software");
+    }
     // PD's libxkbcommon was packaged with a dead /nix/store keymap root.
     if (QFileInfo::exists(QStringLiteral("/usr/share/X11/xkb")))
         setEnvIfUnset("XKB_CONFIG_ROOT", "/usr/share/X11/xkb");
@@ -985,6 +1009,27 @@ auto main(int argc, char *argv[]) -> int
             pendingPlay->running = false;
         }
     });
+    // The visualizer can draw from the audio it decodes itself, which is the only
+    // source a platform without loopback capture has (PureDarwin: no input device,
+    // no PulseAudio or PipeWire monitor).  It then has to be told what is playing
+    // and where the listener is; the tap paces itself against that.
+    auto feedVisualizerTap = [&mediaPlayerManager, &audioVisualizer]() {
+        audioVisualizer.followPlayback(
+            mediaPlayerManager.position(),
+            mediaPlayerManager.state() == MediaPlayerManager::PlaybackState::Playing);
+    };
+    QObject::connect(&mediaPlayerManager, &MediaPlayerManager::currentMediaChanged, &audioVisualizer,
+                     [&mediaPlayerManager, &audioVisualizer](const QUrl &url, const QVariantMap &meta) {
+                         const QUrl source = url.isValid()
+                             ? url
+                             : QUrl::fromLocalFile(meta.value(QStringLiteral("filePath")).toString());
+                         audioVisualizer.setTapMedia(source, mediaPlayerManager.position());
+                     });
+    QObject::connect(&mediaPlayerManager, &MediaPlayerManager::positionChanged, &audioVisualizer,
+                     feedVisualizerTap);
+    QObject::connect(&mediaPlayerManager, &MediaPlayerManager::stateChanged, &audioVisualizer,
+                     feedVisualizerTap);
+
     QObject::connect(&mediaPlayerManager, &MediaPlayerManager::aboutToFinish,
                      [bookPendingPlay, pendingPlay, &settleHeardMs]() {
                          // Reached the end: credit the whole track even if the

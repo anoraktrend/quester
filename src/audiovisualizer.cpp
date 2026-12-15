@@ -904,9 +904,25 @@ void AudioVisualizer::start()
 #endif
     } else if (m_audioSource == QStringLiteral("fifo")) {
         m_input = new FifoInput(fifoPath, this);
+    } else if (m_audioSource == QStringLiteral("ffmpeg") || m_audioSource == QStringLiteral("decoder")) {
+#ifdef QUESTER_HAVE_LIBAV
+        m_input = new FfmpegTapInput(this);
+#endif
     } else if (m_audioSource == QStringLiteral("coreaudio")) {
 #ifdef __APPLE__
-        m_input = new CoreAudioInput(this);
+        auto *hardware = new CoreAudioInput(this);
+        hardware->start();
+        if (hardware->running()) {
+            m_input = hardware;
+        } else {
+            // PureDarwin has no capture device, so there is nothing to record.
+            // The music is still visible: decode the track the player is playing.
+            qWarning() << "Falling back to decoded audio for the visualizer";
+            delete hardware;
+#ifdef QUESTER_HAVE_LIBAV
+            m_input = new FfmpegTapInput(this);
+#endif
+        }
 #endif
     } else {
 #if !defined(__APPLE__) && !defined(__ANDROID__)
@@ -928,6 +944,15 @@ void AudioVisualizer::start()
     connect(m_input, &AudioInput::error, this, &AudioVisualizer::onPulseError);
     connect(m_input, &AudioInput::fftReady, this, &AudioVisualizer::onFftReady,
             Qt::QueuedConnection);
+
+#ifdef QUESTER_HAVE_LIBAV
+    // The view is usually opened after playback started, so the tap gets what the
+    // player last reported instead of waiting for the next change.
+    if (auto *tap = qobject_cast<FfmpegTapInput *>(m_input)) {
+        tap->setMedia(m_tapUrl, m_tapPositionMs);
+        tap->follow(m_tapPositionMs, m_tapPlaying);
+    }
+#endif
 
     m_input->start();
 
@@ -1620,5 +1645,369 @@ void CoreAudioInput::cleanupAudioTap()
         m_remoteIOUnit = nullptr;
     }
     m_remoteIOComponent = nullptr;
+}
+#endif
+
+#ifdef QUESTER_HAVE_LIBAV
+#include <chrono>
+#include <mutex>
+#include <condition_variable>
+extern "C" {
+#include <libavcodec/avcodec.h>
+#include <libavformat/avformat.h>
+#include <libavutil/channel_layout.h>
+#include <libavutil/frame.h>
+#include <libavutil/opt.h>
+#include <libavutil/samplefmt.h>
+#include <libswresample/swresample.h>
+}
+
+namespace {
+// The tap has to stay a little ahead of the player and never behind it: bars that
+// lag the music are obvious, 120 ms of lead is not.  Falling further behind than
+// the resync window means the listener jumped (a seek, or a stalled stream), and
+// the cheap way back is to seek too rather than decode through the gap.
+constexpr qint64 kTapLeadMs = 120;
+constexpr qint64 kTapResyncLagMs = 600;
+constexpr int kTapWaitMs = 15;
+constexpr int kTapFailureLimit = 3;
+
+QString ffmpegError(int code)
+{
+    char text[AV_ERROR_MAX_STRING_SIZE] = {0};
+    av_strerror(code, text, sizeof(text));
+    return QString::fromUtf8(text);
+}
+} // namespace
+
+struct FfmpegTapInput::Private
+{
+    std::thread thread;
+    std::mutex mutex;
+    std::condition_variable wake;
+    std::atomic<bool> running{false};
+    bool quit = false;
+
+    QUrl url;
+    bool mediaChanged = false;
+    // The player's position, and the wall-clock instant it was measured.  A player
+    // reports every few hundred milliseconds, so the tap carries the last report
+    // forward instead of idling between them - that is what keeps the bars moving
+    // at audio rate on a software renderer.
+    qint64 positionMs = 0;
+    qint64 positionStamp = 0;
+    bool playing = false;
+    bool havePosition = false;
+
+    qint64 estimatedPosition() const
+    {
+        if (!havePosition)
+            return -1;
+        if (!playing)
+            return positionMs;
+        return positionMs + (QDateTime::currentMSecsSinceEpoch() - positionStamp);
+    }
+};
+
+FfmpegTapInput::FfmpegTapInput(QObject *parent) : AudioInput(parent), d(std::make_unique<Private>())
+{
+}
+
+FfmpegTapInput::~FfmpegTapInput()
+{
+    stop();
+}
+
+void FfmpegTapInput::start()
+{
+    if (d->running.exchange(true))
+        return;
+    d->quit = false;
+    d->thread = std::thread([this] { worker(); });
+}
+
+void FfmpegTapInput::stop()
+{
+    if (!d->running.exchange(false))
+        return;
+    {
+        std::lock_guard<std::mutex> lock(d->mutex);
+        d->quit = true;
+    }
+    d->wake.notify_all();
+    if (d->thread.joinable())
+        d->thread.join();
+}
+
+void FfmpegTapInput::setMedia(const QUrl &url, qint64 positionMs)
+{
+    std::lock_guard<std::mutex> lock(d->mutex);
+    d->url = url;
+    d->mediaChanged = true;
+    d->positionMs = positionMs;
+    d->positionStamp = QDateTime::currentMSecsSinceEpoch();
+    d->havePosition = true;
+    d->wake.notify_all();
+}
+
+void FfmpegTapInput::follow(qint64 positionMs, bool playing)
+{
+    std::lock_guard<std::mutex> lock(d->mutex);
+    d->positionMs = positionMs;
+    d->positionStamp = QDateTime::currentMSecsSinceEpoch();
+    d->playing = playing;
+    d->havePosition = true;
+}
+
+void FfmpegTapInput::worker()
+{
+    // Every libav object below belongs to this thread; nothing here is shared with
+    // the media plugin that is decoding the same file for output.
+    AVFormatContext *format = nullptr;
+    AVCodecContext *codec = nullptr;
+    SwrContext *resample = nullptr;
+    AVPacket *packet = av_packet_alloc();
+    AVFrame *frame = av_frame_alloc();
+    int audioStream = -1;
+    AVRational streamTime{};
+    qint64 emittedMs = 0;
+    QUrl openUrl;
+    bool atEnd = false;
+    int failures = 0;
+
+    auto wait = [this](int ms) {
+        std::unique_lock<std::mutex> lock(d->mutex);
+        d->wake.wait_for(lock, std::chrono::milliseconds(ms), [this] { return d->quit; });
+    };
+
+    auto release = [&] {
+        swr_free(&resample);
+        avcodec_free_context(&codec);
+        if (format)
+            avformat_close_input(&format);
+        openUrl.clear();
+        audioStream = -1;
+        atEnd = false;
+    };
+
+    // The analyser wants 16-bit signed stereo at its own rate; swresample does the
+    // channel and rate conversion so the rest of the class sees one format.
+    auto attachResampler = [&](const char *stage) -> bool {
+        AVChannelLayout stereo = AV_CHANNEL_LAYOUT_STEREO;
+        int status = swr_alloc_set_opts2(&resample, &stereo, AV_SAMPLE_FMT_S16, SAMPLE_RATE,
+                                         &codec->ch_layout, static_cast<AVSampleFormat>(codec->sample_fmt),
+                                         codec->sample_rate, 0, nullptr);
+        if (status < 0 || !resample) {
+            qWarning() << "Visualizer tap:" << stage << "-" << ffmpegError(status);
+            return false;
+        }
+        status = swr_init(resample);
+        if (status < 0) {
+            qWarning() << "Visualizer tap: could not initialise the resampler -" << ffmpegError(status);
+            return false;
+        }
+        return true;
+    };
+
+    auto seekTo = [&](qint64 ms) {
+        if (ms > 0)
+            av_seek_frame(format, -1, ms * (AV_TIME_BASE / 1000), AVSEEK_FLAG_BACKWARD);
+        avcodec_flush_buffers(codec);
+        // swresample holds a partial frame of its own; after a jump that would be
+        // samples from the old position, so start it over rather than flushing.
+        swr_free(&resample);
+        attachResampler("after seek");
+        emittedMs = ms;
+    };
+
+    auto open = [&](const QUrl &url, qint64 fromMs) -> bool {
+        AVDictionary *options = nullptr;
+        // Reading is unblocked on this thread only between packets, so bound the
+        // socket: stop() joins here and must not wait on a dead server.
+        av_dict_set(&options, "rw_timeout", "3000000", 0);
+        av_dict_set(&options, "user_agent", "Quester", 0);
+        const QByteArray source = url.isLocalFile() ? url.toLocalFile().toUtf8() : url.toString().toUtf8();
+        int status = avformat_open_input(&format, source.constData(), nullptr, &options);
+        av_dict_free(&options);
+        if (status < 0) {
+            qWarning() << "Visualizer tap: could not open" << url << "-" << ffmpegError(status);
+            return false;
+        }
+        status = avformat_find_stream_info(format, nullptr);
+        if (status < 0) {
+            qWarning() << "Visualizer tap: no stream information in" << url
+                       << "-" << ffmpegError(status);
+            avformat_close_input(&format);
+            return false;
+        }
+        audioStream = av_find_best_stream(format, AVMEDIA_TYPE_AUDIO, -1, -1, nullptr, 0);
+        if (audioStream < 0) {
+            qWarning() << "Visualizer tap: no audio stream in" << url;
+            avformat_close_input(&format);
+            return false;
+        }
+        const AVCodec *decoder = avcodec_find_decoder(format->streams[audioStream]->codecpar->codec_id);
+        codec = avcodec_alloc_context3(decoder);
+        if (!codec || avcodec_parameters_to_context(codec, format->streams[audioStream]->codecpar) < 0
+            || avcodec_open2(codec, decoder, nullptr) < 0) {
+            qWarning() << "Visualizer tap: could not open the decoder for" << url;
+            avcodec_free_context(&codec);
+            avformat_close_input(&format);
+            audioStream = -1;
+            return false;
+        }
+        streamTime = format->streams[audioStream]->time_base;
+        if (!attachResampler("alloc")) {
+            avcodec_free_context(&codec);
+            avformat_close_input(&format);
+            audioStream = -1;
+            return false;
+        }
+        emittedMs = 0;
+        if (fromMs > 0)
+            seekTo(fromMs);
+        failures = 0;
+        return true;
+    };
+
+    auto emitFrame = [&](AVFrame *decoded) -> bool {
+        const int room = decoded->nb_samples + 256;
+        QByteArray pcm(room * 2 * sizeof(int16_t), Qt::Uninitialized);
+        uint8_t *data = reinterpret_cast<uint8_t *>(pcm.data());
+        const int samples = swr_convert(resample, &data, room,
+                                       const_cast<const uint8_t **>(decoded->extended_data),
+                                       decoded->nb_samples);
+        if (samples <= 0)
+            return false;
+        // libav exposes this as a field since FFmpeg 5.1; the accessor is gone in 7.
+        const qint64 pts = decoded->best_effort_timestamp;
+        if (pts != AV_NOPTS_VALUE && streamTime.den > 0)
+            emittedMs = qMax<qint64>(0, qint64(pts * av_q2d(streamTime) * 1000.0));
+        pcm.resize(samples * 2 * sizeof(int16_t));
+        Q_EMIT dataReady(pcm);
+        emittedMs += samples * 1000 / SAMPLE_RATE;
+        return true;
+    };
+
+    while (true) {
+        QUrl wanted;
+        qint64 target = -1;
+        bool changed = false;
+        {
+            std::lock_guard<std::mutex> lock(d->mutex);
+            if (d->quit)
+                break;
+            wanted = d->url;
+            changed = d->mediaChanged;
+            d->mediaChanged = false;
+            target = d->estimatedPosition();
+        }
+
+        if (changed || openUrl != wanted) {
+            release();
+            if (wanted.isEmpty()) {
+                wait(60);
+                continue;
+            }
+            if (!open(wanted, target > 0 ? target : 0)) {
+                if (++failures >= kTapFailureLimit) {
+                    Q_EMIT error(QStringLiteral("Visualizer tap: giving up on %1").arg(wanted.toString()));
+                    wait(2000);
+                } else {
+                    wait(250);
+                }
+                continue;
+            }
+            openUrl = wanted;
+            continue;
+        }
+
+        if (openUrl.isEmpty()) {
+            wait(60);
+            continue;
+        }
+
+        if (target >= 0) {
+            if (target - emittedMs > kTapResyncLagMs) {
+                seekTo(target);
+                continue;
+            }
+            if (emittedMs - target > kTapLeadMs) {
+                wait(kTapWaitMs);
+                continue;
+            }
+        }
+
+        if (atEnd) {
+            // The stream is over; the player will move on and tell us.
+            wait(120);
+            continue;
+        }
+
+        // Drain what is already decoded first: a packet can yield several frames and
+        // the analyser should not wait on the next read to see them.
+        bool emitted = false;
+        while (avcodec_receive_frame(codec, frame) == 0) {
+            emitted = emitFrame(frame) || emitted;
+            av_frame_unref(frame);
+        }
+        if (emitted)
+            continue;
+
+        const int status = av_read_frame(format, packet);
+        if (status == AVERROR_EOF) {
+            atEnd = true;
+            continue;
+        }
+        if (status < 0) {
+            qWarning() << "Visualizer tap: read failed on" << openUrl << "-" << ffmpegError(status);
+            release();
+            continue;
+        }
+        if (packet->stream_index == audioStream && avcodec_send_packet(codec, packet) == 0) {
+            while (avcodec_receive_frame(codec, frame) == 0) {
+                emitFrame(frame);
+                av_frame_unref(frame);
+            }
+        }
+        av_packet_unref(packet);
+        av_frame_unref(frame);
+    }
+
+    release();
+    av_frame_free(&frame);
+    av_packet_free(&packet);
+}
+
+void AudioVisualizer::setTapMedia(const QUrl &url, qint64 positionMs)
+{
+    m_tapUrl = url;
+    m_tapPositionMs = positionMs;
+#ifdef QUESTER_HAVE_LIBAV
+    if (auto *tap = qobject_cast<FfmpegTapInput *>(m_input))
+        tap->setMedia(url, positionMs);
+#endif
+}
+
+void AudioVisualizer::followPlayback(qint64 positionMs, bool playing)
+{
+    m_tapPositionMs = positionMs;
+    m_tapPlaying = playing;
+#ifdef QUESTER_HAVE_LIBAV
+    if (auto *tap = qobject_cast<FfmpegTapInput *>(m_input))
+        tap->follow(positionMs, playing);
+#endif
+}
+#else
+void AudioVisualizer::setTapMedia(const QUrl &url, qint64 positionMs)
+{
+    m_tapUrl = url;
+    m_tapPositionMs = positionMs;
+}
+
+void AudioVisualizer::followPlayback(qint64 positionMs, bool playing)
+{
+    m_tapPositionMs = positionMs;
+    m_tapPlaying = playing;
 }
 #endif
