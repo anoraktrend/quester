@@ -26,6 +26,7 @@
 #include <QElapsedTimer>
 #include <QFontDatabase>
 #include <QIcon>
+#include <QImageWriter>
 #include <QQmlApplicationEngine>
 #include <array>
 #include <memory>
@@ -1152,6 +1153,25 @@ auto main(int argc, char *argv[]) -> int
                         win->setHeight(wh.value(1).toInt());
                         qDebug() << "SHOT: window resized to" << win->width() << "x" << win->height();
                     }
+                    // grabWindow() works on the offscreen/software path used for the
+                    // visual gate, but a platform build may lack the writer or the
+                    // window may never render, so report which one and try JPG.
+                    const auto saveShot = [win, shotsDir](const QString &label) {
+                        const QImage img = win->grabWindow();
+                        const QString path = shotsDir + "/shot_" + label + ".png";
+                        if (!img.isNull() && img.save(path)) {
+                            qDebug() << "SHOT SAVED:" << path;
+                            return;
+                        }
+                        qWarning() << "SHOT FAILED:" << path
+                                   << "| isNull:" << img.isNull()
+                                   << "| size:" << img.size()
+                                   << "| visible:" << win->isVisible()
+                                   << "| writers:" << QImageWriter::supportedImageFormats();
+                        const QString alt = shotsDir + "/shot_" + label + ".jpg";
+                        if (!img.isNull() && img.save(alt, "JPG", 95))
+                            qDebug() << "SHOT SAVED (jpg fallback):" << alt;
+                    };
                     struct Shot { QString label; QString mode; QString state; };
                     // Seven states, library modes broken out. albumDetailView and settingsView
                     // are entered with no selection: the chrome is what is under test.
@@ -1191,14 +1211,7 @@ auto main(int argc, char *argv[]) -> int
                                                     : QStringLiteral("n/a"));
                         });
                         ms += 1200;
-                        QTimer::singleShot(ms, win, [win, shotsDir, label]() {
-                            const QImage img = win->grabWindow();
-                            const QString path = shotsDir + "/shot_" + label + ".png";
-                            if (img.save(path))
-                                qDebug() << "SHOT SAVED:" << path;
-                            else
-                                qWarning() << "SHOT FAILED:" << path;
-                        });
+                        QTimer::singleShot(ms, win, [saveShot, label]() { saveShot(label); });
                         ms += 300;
                     }
                     // Global drawer: on macOS/PD this is Kirigami's menu mode, whose
@@ -1215,12 +1228,7 @@ auto main(int argc, char *argv[]) -> int
                         }
                     });
                     ms += 1500;
-                    QTimer::singleShot(ms, win, [win, shotsDir]() {
-                        const QImage img = win->grabWindow();
-                        const QString path = shotsDir + "/shot_drawer.png";
-                        if (img.save(path))
-                            qDebug() << "SHOT SAVED:" << path;
-                    });
+                    QTimer::singleShot(ms, win, [saveShot]() { saveShot(QStringLiteral("drawer")); });
                     QTimer::singleShot(ms + 300, win, []() { QCoreApplication::exit(0); });
                 }
 
