@@ -38,6 +38,7 @@
 #include <QSettings>
 #include "settingswrapper.h"
 #include "theming/systemtheme.h"
+#include "theming/systemtheme_platform.h"
 #include "platform/androidwindow.h"
 #if !defined(__APPLE__) && !defined(__ANDROID__)
 #include "trayicon.h"
@@ -332,13 +333,24 @@ void applyPureDarwinEnvironment()
     // There is no AVFoundation backend on PD; the ffmpeg plugin is the only one
     // shipped in the bundle.
     setEnvIfUnset("QT_MEDIA_BACKEND", "ffmpeg");
-    // No Qt Quick Controls platform theme, so align the style defaults with
-    // Quester's own palette (noPlatformTheme makes QML draw its fallback colors).
+    // No Qt Quick Controls platform theme, so QML draws its own fallback
+    // palette (noPlatformTheme) and Material.theme comes from that; the
+    // light/dark choice follows the desktop through SystemTheme.
     setEnvIfUnset("QUESTER_NO_PLATFORM_THEME", "1");
     setEnvIfUnset("QT_QUICK_CONTROLS_STYLE", "Material");
-    setEnvIfUnset("QT_QUICK_CONTROLS_MATERIAL_THEME", "Dark");
-    setEnvIfUnset("QT_QUICK_CONTROLS_MATERIAL_ACCENT", "#0078d4");
-    setEnvIfUnset("QT_QUICK_CONTROLS_MATERIAL_FOREGROUND", "#ffffff");
+
+    // Mirror the desktop appearance into the Material style *defaults*. Kirigami's
+    // platform theme builds its header/drawer colors from those rather than from
+    // the attached Material properties (measured: per-item Material props leave
+    // Kirigami-internal colors on the stock palette), and the style reads this
+    // environment once, when the first control is created. QML's Material.theme
+    // binding on the window carries any later change to Quester's own items.
+    bool dark = true;
+    if (questerPlatformColorSchemeDark(dark))
+        setEnvIfUnset("QT_QUICK_CONTROLS_MATERIAL_THEME", dark ? "Dark" : "Light");
+    QColor accent;
+    if (questerPlatformAccentColor(accent) && accent.isValid())
+        setEnvIfUnset("QT_QUICK_CONTROLS_MATERIAL_ACCENT", accent.name(QColor::HexRgb).toUtf8());
 }
 #endif
 
@@ -1344,6 +1356,36 @@ auto main(int argc, char *argv[]) -> int
     QObject::connect(&app, &QCoreApplication::aboutToQuit, &libraryDatabase, &LibraryDatabase::close);
 
     engine.load(url);
+
+    // Debug: capture the window every time the desktop appearance changes, so a
+    // live light/dark flip is verifiable without anyone watching the window (shot
+    // names carry the resolved mode). Off by default and separate from
+    // QUESTER_SHOTS_DIR: on PureDarwin's Vulkan path a grab taken while the style
+    // is being rebuilt stalls the render loop after a couple of frames, so the
+    // startup shot set must not opt into it.
+    if (!qEnvironmentVariableIsEmpty("QUESTER_SHOTS_DIR")
+        && !qEnvironmentVariableIsEmpty("QUESTER_LIVE_SHOTS")) {
+        const QString shotsDir = qEnvironmentVariable("QUESTER_SHOTS_DIR");
+        QObject::connect(&systemTheme, &SystemTheme::schemeChanged, &app,
+                         [&app, shotsDir, &mainWindow, &systemTheme]() {
+                             QTimer::singleShot(400, &app, [shotsDir, &mainWindow, &systemTheme]() {
+                                 if (mainWindow == nullptr)
+                                     return;
+                                 static int flip = 0;
+                                 const QString path =
+                                     QStringLiteral("%1/live_%2_%3.png")
+                                         .arg(shotsDir)
+                                         .arg(systemTheme.colorSchemeDark() ? QStringLiteral("dark")
+                                                                            : QStringLiteral("light"))
+                                         .arg(++flip);
+                                 const QImage img = mainWindow->grabWindow();
+                                 if (!img.isNull() && img.save(path))
+                                     qDebug() << "LIVE SHOT SAVED:" << path;
+                                 else
+                                     qWarning() << "LIVE SHOT FAILED:" << path << "isNull:" << img.isNull();
+                             });
+                         });
+    }
 
     // Debug: poll visualizer magnitudes (QUESTER_VIZ_PROBE=1)
     if (!qEnvironmentVariableIsEmpty("QUESTER_VIZ_PROBE")) {

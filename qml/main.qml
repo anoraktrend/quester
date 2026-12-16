@@ -23,17 +23,38 @@ Kirigami.ApplicationWindow {
     property string rouletteAlbumCover: ""
     property bool rouletteHasAlbum: false
     property string queueSaveResult: ""
+    // The desktop's own light/dark choice and accent color. Android answers
+    // through SystemTheme.dark (Configuration.uiMode); PureDarwin reads the
+    // global AppleInterfaceStyle / AppleAccentColor preferences AppKit uses and
+    // Linux asks the freedesktop settings portal. Platforms that expose nothing
+    // keep Quester's historical dark look.
+    readonly property bool darkMode: SystemTheme.available
+        ? SystemTheme.dark
+        : (SystemTheme.colorSchemeKnown ? SystemTheme.colorSchemeDark : true)
+    // Palette used when there is no Qt platform theme to read (the PureDarwin
+    // bundle sets QUESTER_NO_PLATFORM_THEME). Light values mirror PureDarwin's
+    // AppKit tables: windowBackgroundColor 0.93, controlAlternatingRowColor
+    // 0.96, controlBackground 1.0, headerColor 0.85, labelColor black 0.85
+    // (design doc 2026-12-15-unified-chrome, section 4a).
+    readonly property color fallbackBackground: darkMode ? "#1a1a1a" : "#ededed"
+    readonly property color fallbackViewBackground: darkMode ? "#2a2a2a" : "#f5f5f5"
+    readonly property color fallbackCardBackground: darkMode ? "#333333" : "#ffffff"
+    readonly property color fallbackTextColor: darkMode ? "#ffffff" : "#1a1a1a"
+    readonly property color fallbackButtonBackground: darkMode ? "#404040" : "#d9d9d9"
+    readonly property color fallbackHighlightColor: SystemTheme.hasSystemAccent
+        ? SystemTheme.systemAccentColor
+        : (darkMode ? "#0078d4" : "#0063e0")
     // On Android the phone's theme wins: SystemTheme follows the wallpaper
     // (Material You dynamic colors) and the system light/dark mode. Elsewhere
     // SystemTheme.available is false and we keep the Kirigami theme.
-    property color themeBackgroundColor: SystemTheme.available ? SystemTheme.backgroundColor : (noPlatformTheme ? "#1a1a1a" : (Kirigami.Theme.backgroundColor || "#1a1a1a"))
-    property color themeViewBackgroundColor: SystemTheme.available ? SystemTheme.viewBackgroundColor : (noPlatformTheme ? "#2a2a2a" : (Kirigami.Theme.viewBackgroundColor || "#2a2a2a"))
-    property color themeCardBackgroundColor: SystemTheme.available ? SystemTheme.cardBackgroundColor : (noPlatformTheme ? "#333333" : (Kirigami.Theme.alternateBackgroundColor || "#333333"))
-    property color themeAlternateBackgroundColor: SystemTheme.available ? SystemTheme.alternateBackgroundColor : (noPlatformTheme ? "#333333" : (Kirigami.Theme.alternateBackgroundColor || "#333333"))
-    property color themeHighlightColor: SystemTheme.available ? SystemTheme.highlightColor : (noPlatformTheme ? "#0078d4" : (Kirigami.Theme.highlightColor || "#0078d4"))
-    property color themeTextColor: SystemTheme.available ? SystemTheme.textColor : (noPlatformTheme ? "#ffffff" : (Kirigami.Theme.textColor || "#ffffff"))
+    property color themeBackgroundColor: SystemTheme.available ? SystemTheme.backgroundColor : (noPlatformTheme ? fallbackBackground : (Kirigami.Theme.backgroundColor || fallbackBackground))
+    property color themeViewBackgroundColor: SystemTheme.available ? SystemTheme.viewBackgroundColor : (noPlatformTheme ? fallbackViewBackground : (Kirigami.Theme.viewBackgroundColor || fallbackViewBackground))
+    property color themeCardBackgroundColor: SystemTheme.available ? SystemTheme.cardBackgroundColor : (noPlatformTheme ? fallbackCardBackground : (Kirigami.Theme.alternateBackgroundColor || fallbackCardBackground))
+    property color themeAlternateBackgroundColor: SystemTheme.available ? SystemTheme.alternateBackgroundColor : (noPlatformTheme ? fallbackCardBackground : (Kirigami.Theme.alternateBackgroundColor || fallbackCardBackground))
+    property color themeHighlightColor: SystemTheme.available ? SystemTheme.highlightColor : (noPlatformTheme ? fallbackHighlightColor : (Kirigami.Theme.highlightColor || fallbackHighlightColor))
+    property color themeTextColor: SystemTheme.available ? SystemTheme.textColor : (noPlatformTheme ? fallbackTextColor : (Kirigami.Theme.textColor || fallbackTextColor))
     property color themeHighlightedTextColor: SystemTheme.available ? SystemTheme.highlightedTextColor : (noPlatformTheme ? "#ffffff" : (Kirigami.Theme.highlightedTextColor || "#ffffff"))
-    property color themeButtonBackgroundColor: SystemTheme.available ? SystemTheme.buttonBackgroundColor : (noPlatformTheme ? "#404040" : (Kirigami.Theme.buttonBackgroundColor || "#404040"))
+    property color themeButtonBackgroundColor: SystemTheme.available ? SystemTheme.buttonBackgroundColor : (noPlatformTheme ? fallbackButtonBackground : (Kirigami.Theme.buttonBackgroundColor || fallbackButtonBackground))
     readonly property bool themeDark: SystemTheme.available ? SystemTheme.dark : themeBackgroundColor.hslLightness < 0.5
 
     // Qt Quick Controls' Material style (the default QQC2 style on Android)

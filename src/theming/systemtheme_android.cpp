@@ -14,6 +14,7 @@
 // just falls back to the derived Material 3 scheme.
 
 #include "systemtheme_platform.h"
+#include "systemtheme_watcher.h"
 
 #include <QDebug>
 #include <QJniEnvironment>
@@ -94,6 +95,32 @@ uint32_t systemTone(const QJniObject &context, const char *name)
     return static_cast<uint32_t>(color);
 }
 
+// Night mode from the activity's own configuration (also honors the
+// per-app dark-mode override on Android 10+). False when the activity is not
+// reachable yet (before the first window).
+bool readNightMode(bool &dark)
+{
+    const QJniObject activity = androidActivity();
+    if (!activity.isValid()) {
+        clearException("activity");
+        return false;
+    }
+    const QJniObject resources = activity.callObjectMethod("getResources", "()Landroid/content/res/Resources;");
+    if (!resources.isValid()) {
+        clearException("getResources");
+        return false;
+    }
+    const QJniObject config = resources.callObjectMethod("getConfiguration", "()Landroid/content/res/Configuration;");
+    if (!config.isValid()) {
+        clearException("getConfiguration");
+        return false;
+    }
+    const jint uiMode = config.getField<jint>("uiMode");
+    clearException("uiMode");
+    dark = (uiMode & kUiModeNightMask) == kUiModeNightYes;
+    return true;
+}
+
 } // namespace
 
 bool questerPlatformTheme(QColor &seed, bool &dark)
@@ -106,20 +133,8 @@ bool questerPlatformTheme(QColor &seed, bool &dark)
         return true;
     }
 
-    // Night mode from the activity's own configuration (also honors the
-    // per-app dark-mode override on Android 10+).
     dark = true;
-    const QJniObject resources = activity.callObjectMethod(
-        "getResources", "()Landroid/content/res/Resources;");
-    if (resources.isValid()) {
-        const QJniObject config = resources.callObjectMethod(
-            "getConfiguration", "()Landroid/content/res/Configuration;");
-        if (config.isValid()) {
-            const jint uiMode = config.getField<jint>("uiMode");
-            clearException("uiMode");
-            dark = (uiMode & kUiModeNightMask) == kUiModeNightYes;
-        }
-    }
+    readNightMode(dark);
     clearException("configuration");
 
     // Wallpaper Material You colors.
@@ -225,4 +240,38 @@ void questerApplySystemBars(const QColor &barColor, bool dark)
             clearException("setSystemBarsAppearance");
         }
     }
+}
+
+bool questerPlatformAppearanceMayHaveChanged()
+{
+    // The change source here is an event, not a poll: every signal counts.
+    return true;
+}
+
+bool questerPlatformColorSchemeDark(bool &dark)
+{
+    return readNightMode(dark);
+}
+
+bool questerPlatformAccentColor(QColor &accent)
+{
+    Q_UNUSED(accent)
+    // Android's accent arrives with the whole Monet palette through
+    // questerPlatformScheme(), so SystemTheme.highlightColor already is it.
+    return false;
+}
+
+void questerApplySystemPalette(bool dark, const QColor &accent)
+{
+    Q_UNUSED(dark)
+    Q_UNUSED(accent)
+    // applyScheme() publishes the Material You palette as the application
+    // palette; overwriting it with a desktop-style set would break Kirigami.
+}
+
+QuesterSchemeWatcher *questerPlatformSchemeWatcher()
+{
+    // Android delivers Configuration changes through Qt's own events, which
+    // re-run SystemTheme::refresh() — no separate notification source needed.
+    return nullptr;
 }

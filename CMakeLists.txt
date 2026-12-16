@@ -290,6 +290,7 @@ qt_add_executable(quester
     src/theming/systemtheme.cpp
     src/theming/systemtheme.h
     src/theming/systemtheme_platform.h
+    src/theming/systemtheme_watcher.h
     src/platform/androidwindow.h
     ${quester_resources}
 )
@@ -313,8 +314,25 @@ if(ANDROID)
         message(WARNING "android/extract-assets.sh failed (${extract_assets_result}) — breeze icons may be missing from the APK")
     endif()
 else()
-    target_sources(quester PRIVATE src/theming/systemtheme_stub.cpp
-        src/platform/androidwindow_stub.cpp)
+    target_sources(quester PRIVATE src/platform/androidwindow_stub.cpp)
+endif()
+
+# System appearance source (light/dark + accent): the phone's night mode on
+# Android (already in systemtheme_android.cpp above), PureDarwin/macOS global
+# preferences on Apple, the freedesktop settings portal on Linux, and a
+# "no opinion" stub on Windows.
+if(ANDROID)
+elseif(APPLE)
+    target_sources(quester PRIVATE src/theming/systemtheme_apple.cpp)
+    # CFPreferences lives in CoreFoundation, which is not part of libc++.
+    find_library(COREFOUNDATION_LIBRARY CoreFoundation)
+    if(COREFOUNDATION_LIBRARY)
+        target_link_libraries(quester PRIVATE ${COREFOUNDATION_LIBRARY})
+    endif()
+elseif(UNIX)
+    target_sources(quester PRIVATE src/theming/systemtheme_linux.cpp)
+else()
+    target_sources(quester PRIVATE src/theming/systemtheme_stub.cpp)
 endif()
 
 # System tray: desktop only.  KStatusNotifierItem is a Linux-only KF6 frame-

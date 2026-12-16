@@ -76,18 +76,13 @@
 		<key>QT_MEDIA_BACKEND</key>
 		<string>ffmpeg</string>
 
-		<!-- Controls style: org.kde.desktop is absent from the bundle, and
-		     these align the Material defaults with Quester's dark palette -->
+		<!-- Controls style: org.kde.desktop is absent from the bundle. The
+		     light/dark choice is not pinned here - Quester reads the desktop
+		     appearance (AppleInterfaceStyle) at runtime and follows changes. -->
 		<key>QUESTER_NO_PLATFORM_THEME</key>
 		<string>1</string>
 		<key>QT_QUICK_CONTROLS_STYLE</key>
 		<string>Material</string>
-		<key>QT_QUICK_CONTROLS_MATERIAL_THEME</key>
-		<string>Dark</string>
-		<key>QT_QUICK_CONTROLS_MATERIAL_ACCENT</key>
-		<string>#0078d4</string>
-		<key>QT_QUICK_CONTROLS_MATERIAL_FOREGROUND</key>
-		<string>#ffffff</string>
 	</dict>
 
 	<!-- On demand: the Dock or `launchctl start` brings it up, and a crash

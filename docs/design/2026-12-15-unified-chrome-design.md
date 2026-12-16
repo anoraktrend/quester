@@ -253,7 +253,33 @@ moment a Foundation poster fired the notification (log 417 → 628 bytes).
    kqueue dispatcher runs and **the dispatch main queue is never drained** — a
    dispatch-based handler would sit dead. Use
    `notify_register_file_descriptor(name, &fd, 0, &token)` and hand `fd` to a
-   `QSocketNotifier`; fall back to a re-read on application activate.
+   `QSocketNotifier`.
+3. The fd is a **trap for the impatient**: it stays readable until the state is
+   acknowledged, so a `while (read(fd) > 0)` drain loop blocks the whole Qt event
+   loop on the first post — measured 2026-12-17: the app stopped ticking and
+   never saw another change, which looked exactly like "the fd woke once and
+   never again". Set `O_NONBLOCK`, read once, then `notify_get_state(token, …)`
+   to acknowledge; the next post then arrives.
+
+**Safety net — poll the preference file.** A change that never posts (a hand
+edit, a theme file swap) must still land, so `PdSchemeWatcher` also ticks a 1 s
+timer whose handler first `stat()`s the global-domain plist and only re-reads
+when its mtime or size moved (one syscall per second when idle). Measured: eight
+alternating Settings-path flips, all followed within ~1 s
+(`/tmp/opencode/pd-flip8.sh`).
+
+**Testing the Settings path without a human.** `/tmp/opencode/pd-flip.m`
+replicates `SettingsView.m:934-937` exactly — `CFPreferencesSetAppValue` +
+`CFPreferencesAppSynchronize` on `kCFPreferencesAnyApplication`, then the
+Foundation distributed post — so a live flip is scriptable. A raw plist rewrite
+is *not* equivalent: it skips the post, so the desktop chrome stays put while
+Quester follows.
+
+**Debug-harness caveat.** `QQuickWindow::grabWindow()` taken while the Material
+style is being rebuilt stalls PD's Vulkan render loop after a couple of frames
+(measured: two live shots, then the event loop went silent). The live-flip shot
+hook is therefore behind `QUESTER_LIVE_SHOTS` of its own and off for the startup
+shot set.
 
 **Cache rule (measured).** `CFPreferencesCopyAppValue` caches in-process: after
 another process wrote the plist, a plain re-read still returned the old value;

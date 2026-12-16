@@ -5,6 +5,7 @@
 #include <QPalette>
 
 #include "systemtheme_platform.h"
+#include "systemtheme_watcher.h"
 
 SystemTheme::SystemTheme(QObject *parent)
     : QObject(parent)
@@ -14,21 +15,63 @@ SystemTheme::SystemTheme(QObject *parent)
     m_available = true;
     refresh();
 #endif
+    // Every platform also gets a say about light/dark + accent: Android reads
+    // the same night mode, PureDarwin the global AppleInterfaceStyle prefs,
+    // Linux the settings portal. Where the desktop announces changes, follow it
+    // live (see refreshScheme()).
+    refreshScheme();
+    m_watcher = questerPlatformSchemeWatcher();
+    if (m_watcher) {
+        m_watcher->setParent(this);
+        connect(m_watcher, &QuesterSchemeWatcher::mightHaveChanged, this, &SystemTheme::refreshScheme);
+    }
 }
 
 void SystemTheme::refresh()
 {
-    if (!m_available)
+    if (!m_available) {
+        refreshScheme();
         return;
+    }
 
     QColor seed;
     bool dark = m_dark;
-    if (!questerPlatformTheme(seed, dark))
-        return;
-    if (seed == m_seed && dark == m_dark && m_scheme.background.isValid())
-        return; // nothing changed (e.g. plain resume without wallpaper change)
+    if (questerPlatformTheme(seed, dark)) {
+        if (seed != m_seed || dark != m_dark || !m_scheme.background.isValid())
+            applyScheme(dark, seed); // otherwise: nothing changed (e.g. plain resume)
+    }
+    // Android has no watcher; this is how a night-mode flip reaches QML on resume.
+    refreshScheme();
+}
 
-    applyScheme(dark, seed);
+void SystemTheme::refreshScheme()
+{
+    // Platforms whose signal is "something happened, go look" (PureDarwin's poll
+    // timer) say so cheaply; nothing changed since last look, nothing to emit.
+    if (!questerPlatformAppearanceMayHaveChanged())
+        return;
+
+    bool dark = m_schemeDark;
+    bool known = questerPlatformColorSchemeDark(dark);
+
+    QColor accent = m_accent;
+    const bool hasAccent = questerPlatformAccentColor(accent);
+    if (known == m_schemeKnown && dark == m_schemeDark && hasAccent == m_accentKnown && accent == m_accent)
+        return;
+
+    m_schemeKnown = known;
+    m_schemeDark = dark;
+    m_accentKnown = hasAccent;
+    m_accent = accent;
+
+    qInfo("quester: system appearance now known=%d dark=%d accent=#%06X", known, dark,
+          m_accentKnown ? (m_accent.rgb() & 0xFFFFFF) : 0);
+
+    // Framework chrome that only reads QPalette (menus, tooltips, dialogs)
+    // follows the desktop too. No-op on Linux, where the platform theme owns it.
+    questerApplySystemPalette(dark, m_accentKnown ? m_accent : QColor());
+
+    emit schemeChanged();
 }
 
 void SystemTheme::applyScheme(bool dark, const QColor &seed)
