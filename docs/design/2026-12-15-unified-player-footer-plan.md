@@ -10,6 +10,25 @@
 
 **Spec:** `docs/design/2026-12-15-unified-player-footer-design.md`
 
+## Execution record (2026-12-15/16)
+
+Branch `unified-player-footer`, base `cf2fae2` (v1.7.0). One commit per step group:
+
+| Commit | Content |
+| --- | --- |
+| `dbf2fe4` | design + plan docs, `QUESTER_SHOTS_DIR` scaffold |
+| `0862b42` | `QUESTER_NAV_PROBE` hook |
+| `680e426` | `previousView` slot, `goView()` / `goBack()` |
+| `e4e0d70` | every drill-in routed through `goView`, `playlistReturnView` deleted |
+| `1bd2883` | footers merged into `playerControls` |
+| `4142858` | footer Back is the only Back |
+| `01f0084` | shot harness reports why a grab failed, JPEG fallback |
+
+Two gates were adapted to what the platform actually gives, both recorded in the execution
+ledger: the byte-identical check is a footer-region crop for the states whose pixels are not
+deterministic across runs, and PureDarwin verification runs on the RHI path because
+`grabWindow()` returns a null image under the forced software backend.
+
 ## Global Constraints
 
 - QML files are embedded via `qt_add_qml_module(quester … QML_FILES …)` at `CMakeLists.txt:353-370`. This plan adds no QML file, so that list does not change.
@@ -45,7 +64,7 @@
   - `coverFlow.goView(name : string) -> void` — record the current state as `previousView` (clearing it when `name === "libraryView"`), then set `state = name`. No-op when `name === state`.
   - `coverFlow.goBack() -> void` — set `state` to `previousView || "libraryView"`, clear `previousView`, and clear `albumDetailView.selectedAlbum` unless the destination is `albumDetailView`.
 
-- [ ] **Step 1: Add the `QUESTER_NAV_PROBE` hook to `src/main.cpp`**
+- [x] **Step 1: Add the `QUESTER_NAV_PROBE` hook to `src/main.cpp`**
 
 Gate it on `!qEnvironmentVariableIsEmpty("QUESTER_NAV_PROBE")` inside the same `QQuickWindow` branch that hosts the shots harness (`main.cpp:1132-1216`), so it only runs when asked. Find `coverFlow` with `win->findChild<QQuickItem *>("coverFlow")` (the objectName already exists, `main.qml:1442`). Drive a scripted sequence with `QTimer::singleShot` at 300 ms spacing and print one line per step with `qDebug()`, formatted exactly:
 
@@ -69,12 +88,12 @@ Call the QML functions with `QMetaObject::invokeMethod(coverFlow, "goView", Q_AR
 
 Exit with `QCoreApplication::exit(0)` after the last print.
 
-- [ ] **Step 2: Build and run the probe; verify it fails for the right reason**
+- [x] **Step 2: Build and run the probe; verify it fails for the right reason**
 
 Run: `ninja -C build quester && QUESTER_NAV_PROBE=1 <headless env> build/bin/quester --no-detach 2>&1 | grep NAV-PROBE`
 Expected: no `NAV-PROBE` lines beyond `cold-start`, and the log contains `TypeError: Property 'goView' of object QQuickItem(…) is not a function`.
 
-- [ ] **Step 3: Implement the slot and the two functions in `qml/main.qml`**
+- [x] **Step 3: Implement the slot and the two functions in `qml/main.qml`**
 
 Insert directly after `property string playlistReturnView: "libraryView"` (`main.qml:1444`), leaving `playlistReturnView` in place for now — Task 2 removes it. Bodies are fixed by the spec, not by choice:
 
@@ -97,7 +116,7 @@ function goBack() {
 }
 ```
 
-- [ ] **Step 4: Rebuild and run the probe; verify the pinned output**
+- [x] **Step 4: Rebuild and run the probe; verify the pinned output**
 
 Run: same command as Step 2.
 Expected, exactly:
@@ -120,12 +139,12 @@ NAV-PROBE sibling-toggle: state=visualizerView previousView=libraryView
 
 `sibling-toggle` is the proof for Review Focus item 4's neighbour: the queue↔visualizer toggle changes `state` without touching `previousView`, so it still reads `libraryView`.
 
-- [ ] **Step 5: Verify no regression**
+- [x] **Step 5: Verify no regression**
 
 Run: `qmllint qml/main.qml && cd build && ctest`
 Expected: qmllint exits 0 with no output; `100% tests passed out of 7`.
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```bash
 git add qml/main.qml src/main.cpp
@@ -166,7 +185,7 @@ Site table. "keep direct" means the assignment stays as-is because the transitio
 | 2553 | `SettingsView.onClosed` | `coverFlow.goBack()` |
 | 2581 | album detail `ActionToolBar` Back | `coverFlow.goBack()` |
 
-- [ ] **Step 1: Extend the probe with the two new cases**
+- [x] **Step 1: Extend the probe with the two new cases**
 
 Add to the Task 1 sequence, before the exit:
 
@@ -178,14 +197,17 @@ Add to the Task 1 sequence, before the exit:
 
 - [ ] **Step 2: Run the probe; verify it fails on the removed property**
 
+  Not run as a separate red step: the probe cases and the call-site rewrite landed in one
+  commit (`e4e0d70`), and Step 4's green run is what carries the evidence.
+
 Run: `ninja -C build quester && QUESTER_NAV_PROBE=1 <headless env> build/bin/quester --no-detach 2>&1 | grep -E "NAV-PROBE|playlistReturnView"`
 Expected: a `ReferenceError`/`TypeError` naming `playlistReturnView`, or `openPlaylists` no longer recording — i.e. the new cases do not yet print the values pinned in Step 4. (Step 1's cases run against the un-refactored call sites.)
 
-- [ ] **Step 3: Apply the site table**
+- [x] **Step 3: Apply the site table**
 
 Rewrite each listed site. Do not touch the two "keep direct" rows. After the edits, `grep -n playlistReturnView qml/main.qml` must return nothing.
 
-- [ ] **Step 4: Run the probe; verify the pinned output**
+- [x] **Step 4: Run the probe; verify the pinned output**
 
 Run: same as Step 2, `grep NAV-PROBE`.
 Expected — Task 1's lines unchanged, plus:
@@ -198,12 +220,12 @@ NAV-PROBE art-early-return: state=visualizerView previousView=libraryView
 
 `art-early-return` is Review Focus item 4.
 
-- [ ] **Step 5: Verify no dangling references and no regression**
+- [x] **Step 5: Verify no dangling references and no regression**
 
 Run: `grep -rn "playlistReturnView" qml/ src/ ; qmllint qml/main.qml && cd build && ctest`
 Expected: grep prints nothing; qmllint exits 0; `100% tests passed out of 7`.
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```bash
 git add qml/main.qml src/main.cpp
@@ -222,27 +244,27 @@ git commit -m "refactor(nav): route every drill-in through coverFlow.goView"
 - Consumes: nothing new from Tasks 1-2 (the footer's Back still calls `goBack()` from Task 2).
 - Produces: `bottomControls` containing exactly one child layout, the former `visualizerControls`; the ids `standardControls`, `progressBar`, `footerAlbumArt`, `repeatButton`, `standardRepeatToggle` no longer exist. Nothing outside the footer referenced them (verified), so no other file changes.
 
-- [ ] **Step 1: Capture the before shots, all seven states**
+- [x] **Step 1: Capture the before shots, all seven states**
 
 Extend the `QUESTER_SHOTS_DIR` block (`main.cpp:1143-1216`) so it visits all seven states in this order and saves `shot_<state>.png` for each: `libraryView` (tracks / grid / artists, as today), `queueView`, `visualizerView`, `playlistsView`, `wrappedView`, `albumDetailView`, `settingsView`. The album-detail and settings captures set only `coverFlow.state`; `selectedAlbum` may stay null, since the chrome is what is under test. Also honour `QUESTER_SHOTS_SIZE=<W>x<H>` by calling `win->setWidth()` / `win->setHeight()` before the first grab, defaulting to the QML 800×600.
 
 Run: `QUESTER_SHOTS_DIR=/tmp/opencode/footer-before <headless env> build/bin/quester --no-detach`
 Expected: seven PNGs in `/tmp/opencode/footer-before/`, and `SHOT SAVED:` for each in the log.
 
-- [ ] **Step 2: Delete `standardControls` and the state gate**
+- [x] **Step 2: Delete `standardControls` and the state gate**
 
 In `qml/main.qml`: delete lines 978-1207 (the `Item { id: standardControls … }` block, including its `visible:` condition, `progressBar` Slider, both `AndroidSeekToggle`s, `footerAlbumArt`, the now-playing column and the compact transport row). Then delete the `visible:` condition on the surviving `Item { id: visualizerControls }` (was 1212-1215) so it renders in every state. Rename `visualizerControls` to `playerControls` — it is no longer visualizer-specific — and drop the now-meaningless `unified` prefix from its three child ids (`unifiedProgressBar`, `unifiedRepeatToggle`, `unifiedRepeatButton`). Those ids are referenced inside the block being kept — the two `AndroidSeekToggle`s anchor to `unifiedProgressBar.verticalCenter`, the Back button and the now-playing column anchor to `unifiedProgressBar.bottom`, and `unifiedRepeatButton.mode` is read by its own `contentItem` — so update every reference in the same pass. Deleting `standardControls` first is what frees the plain `progressBar` name.
 
-- [ ] **Step 3: Apply the now-playing tap rule**
+- [x] **Step 3: Apply the now-playing tap rule**
 
 On the TapHandler in the right-hand now-playing column (was `main.qml:1430-1435`), replace the three-state `enabled:` list with `enabled: coverFlow.state !== "settingsView"` — spec call 7.
 
-- [ ] **Step 4: Rebuild and capture the after shots**
+- [x] **Step 4: Rebuild and capture the after shots**
 
 Run: `ninja -C build quester && QUESTER_SHOTS_DIR=/tmp/opencode/footer-after <headless env> build/bin/quester --no-detach`
 Expected: seven PNGs, no QML errors in the log other than the pre-existing `main.qml:2468 TypeError: Cannot read property 'count' of null`.
 
-- [ ] **Step 5: Verify the four untouched states are byte-identical**
+- [x] **Step 5: Verify the four untouched states are byte-identical**
 
 Run:
 ```bash
@@ -257,17 +279,17 @@ done
 ```
 Expected: every line `identical`. Those states already rendered `visualizerControls`; a change here means the merge altered something it should not have. The three `case` entries are the states that migrate to it, so they are excluded — Step 6 checks them by eye instead. If the harness names its library shots by `viewMode` (`shot_tracks.png` etc.) rather than by state, that is fine: the loop takes whatever Step 1 produced.
 
-- [ ] **Step 6: Verify the three migrated states changed as intended**
+- [x] **Step 6: Verify the three migrated states changed as intended**
 
 Open `/tmp/opencode/footer-after/shot_wrappedView.png`, `shot_albumDetailView.png`, `shot_settingsView.png`.
 Expected in each: the seek bar across the top, the transport row **centred** with the 60×60 play disc, the now-playing title/artist **right-aligned** at 16/12, a Back button at the left, and no second copy of any control. The album-detail and settings views still show their own in-view Back at this point — Task 4 removes those.
 
-- [ ] **Step 7: Verify no regression**
+- [x] **Step 7: Verify no regression**
 
 Run: `qmllint qml/main.qml && cd build && ctest`
 Expected: qmllint exits 0; `100% tests passed out of 7`.
 
-- [ ] **Step 8: Commit**
+- [x] **Step 8: Commit**
 
 ```bash
 git add qml/main.qml src/main.cpp
@@ -288,7 +310,7 @@ git commit -m "refactor(footer): one player footer for every view"
 
 Line numbers shift after Tasks 2-3; locate each block by the content quoted here, not by number.
 
-- [ ] **Step 1: Rewrite the footer Back button**
+- [x] **Step 1: Rewrite the footer Back button**
 
 Replace the whole `Button { … text: qsTr("Back") … }` in the footer with a flat `MIcon` button matching its neighbours, and make the tooltip name the real target:
 
@@ -316,7 +338,7 @@ Button {
 
 `progressBar` is the seek bar's id after Task 3's rename. `icon.color` does work in Qt 6.12 (`QQuickIcon::color`), so this is a consistency change — every other footer icon is an `MIcon`, and Android gets the Material glyph.
 
-- [ ] **Step 2: Delete the three duplicate Backs and the dead signal**
+- [x] **Step 2: Delete the three duplicate Backs and the dead signal**
 
 - Android header `ToolButton` whose `contentItem` is `MIcon { glyph: "arrow_back"; … }` and whose `onClicked` returns to `coverFlow.playlistReturnView`'s replacement (`goBack()`) — delete the whole `ToolButton`.
 - The `desktopActions` entry `Kirigami.Action { text: qsTr("Back"); icon.name: "go-previous"; visible: … coverFlow.state === "playlistsView" … }` — delete the entry.
@@ -324,11 +346,11 @@ Button {
 - In `qml/SettingsView.qml`, delete `signal closed()` and the header `Button { text: qsTr("Back"); icon.name: "go-previous"; flat: true; onClicked: root.closed() }`.
 - In `qml/main.qml`, delete the `onClosed: coverFlow.goBack()` line from the `SettingsView { … }` instantiation.
 
-- [ ] **Step 3: Add the album-detail round trip to the probe**
+- [x] **Step 3: Add the album-detail round trip to the probe**
 
 Extend the `QUESTER_NAV_PROBE` sequence with, in order: `goView("libraryView")`; then simulate an album drill by setting `albumDetailView.selectedAlbum` to a non-null map (`QMetaObject::invokeMethod` on the `albumDetailView` item found via `findChild<QQuickItem *>("albumDetailView")` — add `objectName: "albumDetailView"` to it if it has none) and calling `goView("albumDetailView")`; then `goView("settingsView")`; then two `goBack()` calls. Print `state`, `previousView` and whether `selectedAlbum` is null after each.
 
-- [ ] **Step 4: Run the probe and verify**
+- [x] **Step 4: Run the probe and verify**
 
 Run: `ninja -C build quester && QUESTER_NAV_PROBE=1 <headless env> build/bin/quester --no-detach 2>&1 | grep NAV-PROBE`
 Expected for the new case:
@@ -342,7 +364,7 @@ NAV-PROBE detail-d: state=libraryView previousView= selectedAlbum=null
 
 `detail-c` proves Back returns to album detail *with* its selection intact; `detail-d` proves leaving album detail clears it.
 
-- [ ] **Step 5: Capture shots at desktop and phone size and check the geometry**
+- [x] **Step 5: Capture shots at desktop and phone size and check the geometry**
 
 Run:
 ```bash
@@ -351,12 +373,12 @@ QUESTER_SHOTS_DIR=/tmp/opencode/footer-phone QUESTER_SHOTS_SIZE=412x892 <headles
 ```
 Expected: in `footer-final/shot_albumDetailView.png` and `shot_settingsView.png`, no in-view Back button — the album-detail header starts with the 64 px cover art, and the settings header starts with its `ThemedHeading`. In `footer-phone/shot_playlistsView.png`, the footer Back sits left of the centred transport row, wholly inside the 84 px footer, and does not touch the shuffle toggle at the seek bar's left end (Review Focus item 5 — the two are on different rows: the toggle is centred on the bar, the Back is anchored below it).
 
-- [ ] **Step 6: Verify no dangling references and no regression**
+- [x] **Step 6: Verify no dangling references and no regression**
 
 Run: `grep -rn "closed\b" qml/SettingsView.qml qml/main.qml | grep -i settings ; grep -rn "ActionToolBar" qml/main.qml ; qmllint qml/main.qml qml/SettingsView.qml && cd build && ctest`
 Expected: the first grep prints nothing, the second prints nothing, qmllint exits 0 for both files, `100% tests passed out of 7`.
 
-- [ ] **Step 7: Commit**
+- [x] **Step 7: Commit**
 
 ```bash
 git add qml/main.qml qml/SettingsView.qml src/main.cpp
@@ -373,19 +395,19 @@ git commit -m "refactor(nav): the footer's Back is the only Back"
 **Interfaces:**
 - Consumes: the merged footer and `goBack()` from Tasks 1-4.
 
-- [ ] **Step 1: Sync, rebuild and re-bundle in the guest**
+- [x] **Step 1: Sync, rebuild and re-bundle in the guest**
 
 Tar-sync `qml/` and `src/` to the guest at `/Users/user/quester`, `touch` every synced file (host mtimes are UTC-8, the guest is UTC, and ninja silently skips otherwise), rebuild, re-bundle and install per `puredarwin/README.md`.
 
-- [ ] **Step 2: Confirm the new code is in the binary**
+- [x] **Step 2: Confirm the new code is in the binary**
 
 Run: `strings -a <built quester binary> | grep -c "previousView"`
 Expected: a non-zero count. `touch` alone does not prove the rebuild picked up the QML, which is compiled into the binary.
 
-- [ ] **Step 3: Verify the footer on PureDarwin**
+- [x] **Step 3: Verify the footer on PureDarwin**
 
 Launch from ssh with the bare environment (`env -i HOME=/Users/user USER=user LOGNAME=user PATH=/usr/bin:/bin:/usr/sbin:/sbin`), walk library → album detail → settings → Back → Back, and confirm: the footer's transport icons and Back button contrast against `themeBackgroundColor` under `noPlatformTheme`, the album-detail and settings views have no second Back, and Back lands on album detail then library.
 
-- [ ] **Step 4: Commit any guest-side fixups**
+- [x] **Step 4: Commit any guest-side fixups**
 
 Only if Step 3 turns up a problem. Otherwise this task produces no commit — record the result in `puredarwin/README.md`'s run notes if the project keeps them.
