@@ -765,16 +765,6 @@ Kirigami.ApplicationWindow {
                     ToolTip.visible: hovered
                     ToolTip.text: qsTr("Playlists")
                 }
-                ToolButton {
-                    visible: coverFlow.state === "playlistsView"
-                    Layout.preferredWidth: 38
-                    Layout.preferredHeight: 40
-                    flat: true
-                    contentItem: MIcon { glyph: "arrow_back"; breezeName: "go-previous"; size: 22; color: window.themeTextColor }
-                    onClicked: coverFlow.goBack()
-                    ToolTip.visible: hovered
-                    ToolTip.text: qsTr("Back")
-                }
             }
         }
     }
@@ -959,12 +949,6 @@ Kirigami.ApplicationWindow {
                 icon.name: "playlist-editor"
                 visible: Qt.platform.os !== "android" && (coverFlow.state === "queueView" || coverFlow.state === "visualizerView")
                 onTriggered: coverFlow.openPlaylists()
-            },
-            Kirigami.Action {
-                text: qsTr("Back")
-                icon.name: "go-previous"
-                visible: Qt.platform.os !== "android" && coverFlow.state === "playlistsView"
-                onTriggered: coverFlow.goBack()
             }
 
         ]
@@ -1064,17 +1048,23 @@ Kirigami.ApplicationWindow {
                 }
 
                 Button {
+                    objectName: "footerBackButton"
                     anchors.left: parent.left
                     anchors.leftMargin: Qt.platform.os === "android" ? 12 : 20
                     anchors.top: progressBar.bottom
                     anchors.bottom: parent.bottom
                     visible: coverFlow.state !== "libraryView"
-                    text: qsTr("Back")
-                    icon.name: "go-previous"
-                    icon.color: themeTextColor
+                    flat: true
+                    contentItem: MIcon {
+                        glyph: "arrow_back"
+                        breezeName: "go-previous"
+                        size: 26 * controlScale * fontScale
+                        color: themeTextColor
+                    }
                     onClicked: coverFlow.goBack()
                     ToolTip.visible: hovered
-                    ToolTip.text: qsTr("Return to library")
+                    ToolTip.text: coverFlow.previousView === "" ? qsTr("Return to library")
+                                                                : qsTr("Back")
                 }
 
                 Rectangle {
@@ -2334,19 +2324,19 @@ Kirigami.ApplicationWindow {
                 z: 2
                 visible: false
                 visualizerSettings: visualizerView.settings
-                onClosed: coverFlow.goBack()
             }
 
             // === ALBUM DETAIL VIEW (TRACK LIST) ===
             Item {
                 id: albumDetailView
+                objectName: "albumDetailView"
                 anchors.fill: parent
                 z: 2
                 visible: false
 
                 property var selectedAlbum: null
 
-                // Header: back, cover, album info, play
+                // Header: cover, album info, play
                 RowLayout {
                     id: albumDetailHeader
                     anchors.top: parent.top
@@ -2354,17 +2344,6 @@ Kirigami.ApplicationWindow {
                     anchors.right: parent.right
                     anchors.margins: 8
                     spacing: 12
-
-                    Kirigami.ActionToolBar {
-                        Layout.preferredWidth: 120
-                        actions: [
-                            Kirigami.Action {
-                                icon.name: "go-previous"
-                                text: qsTr("Back")
-                                onTriggered: coverFlow.goBack()
-                            }
-                        ]
-                    }
 
                     Rectangle {
                         Layout.preferredWidth: 64

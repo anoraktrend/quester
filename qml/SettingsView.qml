@@ -11,8 +11,6 @@ Item {
 
     property var visualizerSettings: null
 
-    signal closed()
-
     // The window's SystemTheme-derived palette (see main.qml). Kirigami chrome
     // (Card, Heading, Separator) paints itself from Kirigami.Theme, which on
     // Android is Kirigami's stock fallback palette — never the wallpaper's
@@ -62,13 +60,6 @@ Item {
         anchors.right: parent.right
         anchors.margins: Kirigami.Units.smallSpacing
         spacing: Kirigami.Units.smallSpacing
-
-        Button {
-            text: qsTr("Back")
-            icon.name: "go-previous"
-            flat: true
-            onClicked: root.closed()
-        }
 
         ThemedHeading {
             level: 2

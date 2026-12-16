@@ -1229,6 +1229,7 @@ auto main(int argc, char *argv[]) -> int
                 // each scripted step, so Back's target can be checked without a human click.
                 if (!qEnvironmentVariableIsEmpty("QUESTER_NAV_PROBE")) {
                     QQuickItem *coverFlow = win->findChild<QQuickItem *>(QStringLiteral("coverFlow"));
+                    QObject *albumDetail = win->findChild<QObject *>(QStringLiteral("albumDetailView"));
                     const auto goView = [coverFlow](const char *name) {
                         if (!coverFlow)
                             return;
@@ -1242,10 +1243,15 @@ auto main(int argc, char *argv[]) -> int
                         if (!QMetaObject::invokeMethod(coverFlow, "goBack"))
                             qWarning() << "NAV-PROBE invoke failed: goBack";
                     };
-                    struct Step { QString label; std::function<void()> run; };
+                    struct Step {
+                        QString label;
+                        std::function<void()> run;
+                        bool showAlbum = false;
+                    };
                     QList<Step> steps;
-                    const auto add = [&steps](const char *label, std::function<void()> run) {
-                        steps.append(Step{QString::fromLatin1(label), std::move(run)});
+                    const auto add = [&steps](const char *label, std::function<void()> run,
+                                              bool showAlbum = false) {
+                        steps.append(Step{QString::fromLatin1(label), std::move(run), showAlbum});
                     };
                     add("cold-start", []() {});
                     add("drill-album", [goView]() { goView("albumDetailView"); });
@@ -1280,20 +1286,41 @@ auto main(int argc, char *argv[]) -> int
                                                   Q_ARG(QVariant, QVariant()));
                     });
                     add("early-return-back", goBack);
+                    // Album detail round trip: Back must land there with its selection
+                    // still set, and leaving it must clear the selection.
+                    add("detail-setup", [albumDetail, goView]() {
+                        goView("libraryView");
+                        if (!albumDetail) {
+                            qWarning() << "NAV-PROBE albumDetailView NOT FOUND";
+                            return;
+                        }
+                        QVariantMap album;
+                        album.insert(QStringLiteral("title"), QStringLiteral("Probe Album"));
+                        albumDetail->setProperty("selectedAlbum", album);
+                    });
+                    add("detail-a", [goView]() { goView("albumDetailView"); }, true);
+                    add("detail-b", [goView]() { goView("settingsView"); }, true);
+                    add("detail-c", goBack, true);
+                    add("detail-d", goBack, true);
                     int ms = 1200;
                     for (const auto &step : steps) {
                         const QString label = step.label;
                         const std::function<void()> run = step.run;
-                        QTimer::singleShot(ms, win, [coverFlow, label, run]() {
+                        const bool showAlbum = step.showAlbum;
+                        QTimer::singleShot(ms, win, [coverFlow, albumDetail, label, run, showAlbum]() {
                             run();
                             if (!coverFlow) {
                                 qWarning() << "NAV-PROBE coverFlow NOT FOUND";
                                 return;
                             }
-                            qDebug().noquote()
-                                << QStringLiteral("NAV-PROBE %1: state=%2 previousView=%3")
-                                       .arg(label, coverFlow->property("state").toString(),
-                                            coverFlow->property("previousView").toString());
+                            QString line = QStringLiteral("NAV-PROBE %1: state=%2 previousView=%3")
+                                .arg(label, coverFlow->property("state").toString(),
+                                     coverFlow->property("previousView").toString());
+                            if (showAlbum)
+                                line += (albumDetail && !albumDetail->property("selectedAlbum").isNull())
+                                    ? QStringLiteral(" selectedAlbum=set")
+                                    : QStringLiteral(" selectedAlbum=null");
+                            qDebug().noquote() << line;
                         });
                         ms += 300;
                     }
