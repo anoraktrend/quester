@@ -68,7 +68,32 @@ being permanently dark off-Android.
 
 ## Design
 
-### 1. Bundled symbolic icon theme + mask tinting (icon strategy B)
+### 1a. Why the header tints and nothing else does (measured after the first draft)
+
+Setting `QT_QUICK_CONTROLS_MATERIAL_FOREGROUND` white → green recolored the
+entire header band (drawer handle, title, unchecked action icons) and *nothing
+else*: diff bbox `y 21..43`, 1162 green icon pixels in the header, 0 in the
+footer, footer bytes identical (`/tmp/opencode/cmp_green.png`). The checked
+action stayed accent-pink in both runs.
+
+Header icons are QQC2 `ToolButton`s rendered by the style:
+`QtQuick/Controls/Material/ToolButton.qml:25-32` feeds
+`checked || highlighted ? Material.accent : Material.foreground` into
+`IconLabel`, which colorizes the icon pixmap **on the CPU** — independent of
+render backend and of any platform theme. `qml/main.qml:45` binds
+`Material.foreground: themeTextColor`, which is why the PureDarwin header looks
+correct even with no platform theme installed.
+
+`MIcon` opts out of that path by installing its own `Kirigami.Icon` as
+`contentItem`, so its only remaining tint routes are the platform theme
+(`PlatformTheme::iconFromTheme` is `Q_UNUSED(customColor)` unless
+frameworkintegration overrides it — that is what makes Breeze look right on
+Plasma) and the RHI mask shader (`isMask`). PureDarwin has neither → raw dark
+Breeze artwork. The one dim glyph inside the otherwise-correct header — the
+`Kirigami.SearchField` search icon, a `Primitives.Icon` — is the same exception
+inside a single bar.
+
+### 1b. Bundled symbolic icon theme, tinted through the style (icon strategy B)
 
 - New script `scripts/extract-symbolic-icons.sh` extracts the 21 needed
   `-symbolic.svg` files from the committed breeze tarball into
@@ -85,15 +110,18 @@ being permanently dark off-Android.
   artwork for Kirigami-internal names, while every name we request with
   `-symbolic` resolves deterministically (system Breeze has the same symbolic
   files; off-KDE the bundle answers).
-- `qml/MIcon.qml`: off-Android branch becomes
-  `Kirigami.Icon { source: root.breezeName + "-symbolic"; isMask: true; color: root.color }`.
-  `breezeName: "playlist-editor"` becomes `"view-media-playlist"` at its use
-  site. Android branch (font glyph) untouched.
-- Known limitation, documented in code: the software render backend has no
-  mask shader, so headless/offscreen shots show the bundled artwork's own
-  (dark) color. Visual gates for icon tint therefore run on the RHI recipe
-  (Xvfb + `QSG_RHI_BACKEND=opengl` + llvmpipe, recorded in the ops ledger);
-  real users on PD/Windows/Linux-desktop are all RHI.
+- Buttons stop overriding `contentItem` with `MIcon` and hand the icon to the
+  style instead: `ToolButton { icon.name: breezeName + "-symbolic"; icon.color:
+  <theme color> }`. The CPU colorization that already makes the header correct
+  then also fixes the footer, the drawer entries and the album-detail buttons —
+  on software *and* RHI, on PD and Windows, with or without a platform theme.
+  Android keeps `MIcon`'s font glyph (no icon theme there).
+- `MIcon` keeps a standalone mode for icons that are not inside a control:
+  `Kirigami.Icon { source: breezeName + "-symbolic"; isMask: true; color }`.
+  Those still tint only through the RHI mask shader; the software caveat is
+  confined to them and documented in code.
+- `breezeName: "playlist-editor"` becomes `"view-media-playlist"` at its use
+  site (the former has no `-symbolic` variant).
 
 ### 2. Header unification
 
@@ -152,10 +180,16 @@ being permanently dark off-Android.
 ## Verification
 
 - `qmllint` clean; `ctest` 7/7; NAV-PROBE 22/22 lines.
-- RHI shot sets (Xvfb recipe) dark and forced-light, desktop 800×600 and phone
-  412×892: header, drawer, footer, album detail, visualizer; icon luminance
-  sampled in footer/header crops (gate: icon pixels within 15% of
-  `themeTextColor` luminance on both schemes).
+- Offscreen (software backend) shot sets, dark and forced-light, desktop
+  800×600 and phone 412×892: header, drawer, footer, album detail, visualizer;
+  icon luminance sampled in footer/header crops (gate: icon pixels within 15% of
+  `themeTextColor` luminance on both schemes). This gate is now possible on the
+  software backend because style colorization happens on the CPU.
+- Tint-wiring probe as a regression test: rerun the shots with
+  `QT_QUICK_CONTROLS_MATERIAL_FOREGROUND=#00ff00` and assert green pixels appear
+  in header *and* footer icon crops and nowhere else.
+- RHI shot set (Xvfb + `QSG_RHI_BACKEND=opengl` + llvmpipe, recipe in the ops
+  ledger) to cover the standalone `isMask` icons.
 - PureDarwin guest: build on-branch, 10/10 grabs on the RHI/vulkan path,
   NAV-PROBE parity, then restore `/Applications/Quester.app` to v1.7.0.
 - Software-backend shots still captured for layout regressions, with the icon
