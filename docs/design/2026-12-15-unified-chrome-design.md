@@ -161,11 +161,13 @@ inside a single bar.
     "color-scheme")` at startup plus a `SettingChanged` signal match; value
     1 → dark, 2 → light, 0 → keep current. No portal → stay dark (today's
     behavior).
-  - PD/macOS (`systemtheme_apple.cpp`, new): `AppleInterfaceStyle` global
-    preference read at startup ("Dark" → dark) and re-read on application
-    activate; live distributed notification
-    `AppleInterfaceThemeChangedNotification` via CoreFoundation when
-    available, activate-poll otherwise.
+  - PD/macOS (`systemtheme_apple.cpp`, new): the desktop's appearance is a set
+    of **global-domain preferences**, not an API — PD has no
+    `xdg-desktop-portal` (grep over the tree: no `org.freedesktop.portal`
+    reference at all) and the theme lives in AppKit, which a Qt/Wayland client
+    does not link. Read them with CoreFoundation only. See "PD data source"
+    below for the keys, values and the live-change signal, all measured on the
+    guest on 2026-12-16.
   - `systemtheme_stub.cpp` shrinks to the Windows/other case (dark).
 - QML wiring (`qml/main.qml`): when `SystemTheme.available` is false (i.e. not
   Android), `Kirigami.Theme.colorScheme` and the Material theme follow
@@ -176,6 +178,105 @@ inside a single bar.
   per-item changes.
 - Android unchanged: `SystemTheme.available` true keeps wallpaper palette +
   system night mode as today.
+
+### 4a. PD data source (measured on the guest, 2026-12-16)
+
+Probes: `/tmp/opencode/pdtheme-probe.c` (CoreFoundation only, no AppKit, no
+Objective-C), `/tmp/opencode/pdpref-cache-test.c`, `/tmp/opencode/notifytest.c`,
+`/tmp/opencode/distpost.m`. All compiled and run by the guest's own clang.
+
+**Mode — a global preference, not an API.** Settings > Appearance writes the
+global domain (`src/Userspace/Settings/SettingsView.m:934-935`):
+`AppleInterfaceStyle = "Dark"`, or the key removed for light, plus
+`AppleInterfaceStyleSwitchesAutomatically = YES` for auto. AppKit's
+`systemAppearanceName()` (`src/Frameworks/AppKit/NSAppearance.m`) resolves it as:
+auto wins, and then dark iff `tm_hour >= 19 || tm_hour < 7`; otherwise dark iff
+the string equals `Dark` (case-insensitive). Absent = **light**. The same read is
+what `pddecor` (`src/Userspace/pddecor/main.m:79`), the MenuBar apps and
+loginwindow use, so it is the system-wide truth — including for the compositor
+drawn window frame, which per the handbook "follows only Light or Dark" for
+non-AppKit clients. Guest state at probe time: `AppleInterfaceStyle` unset
+(light), `AppleAccentColor = 5`.
+
+Read it as `CFPreferencesCopyAppValue(CFSTR("AppleInterfaceStyle"),
+kCFPreferencesAnyApplication)` after `CFPreferencesAppSynchronize` (see cache
+rule below). No AppKit linkage, no objc runtime, no Apple SDK.
+
+**Accent — an integer index.** `+[NSColor controlAccentColor]`
+(`src/Frameworks/AppKit/NSColor.subproj/NSColor.m:232-262`) maps the global
+`AppleAccentColor` to: `-1 #8c8c8c, 0 #e5483f, 1 #f08a24, 2 #f2c230, 3 #4cae4f,
+4 #007aff (unset default), 5 #9b4fd1, 6 #e0457b`. The guest is at 5 → purple.
+A theme may replace AppKit's `accent` colour with the global string default
+`PDThemeAccentColor` (`NSInterfacePart/NSInterfaceTheme.m:1004-1005`); unset here.
+
+**Surfaces — theme file, then built-in tables.** `+[NSColor
+_systemColorNamed:dark:]` (`NSColor.m:721`) tries the theme first
+(`PDThemeSystemColor` → `-[NSInterfaceTheme fileColorNamed:dark:]`), then
+`_pdSystemDarkColors` when dark, then `_pdSystemColors` (`NSColor.m:603`). The
+theme search order is `~/Library/Themes/Default.theme/Info.plist` →
+`/Library/Themes/Default.theme/Info.plist` → `/System/Library/Themes/Default.plist`,
+`colors` entries being `"r g b [a]"` strings (0..1) or `{light, dark}` dicts.
+Measured on the guest: only the `/System` file exists, it has 5 legacy keys and
+**no `colors` dict** — so today the built-in tables are what the desktop draws
+with. Mirror them (and read the plist so a real theme is honoured later):
+
+| name | light | dark |
+| --- | --- | --- |
+| `windowBackgroundColor` | 0.93 grey | 0.20 grey |
+| `controlBackgroundColor` / `textBackgroundColor` | 1.00 | 0.12 |
+| `controlAlternatingRowColor` | 0.96 | 0.16 |
+| `controlTextColor` / `textColor` | black | white |
+| `labelColor` / `secondaryLabelColor` | black α.85 / α.50 | white α.85 / α.55 |
+| `separatorColor` | black α.10 | white α.10 |
+| `gridColor` | 0.87 | 0.30 |
+| `headerColor` | 0.85 | 0.20 |
+| `underPageBackgroundColor` | 0.59 | 0.16 |
+| `selectedContentBackgroundColor` | #0063e0 | — |
+| `linkColor` | #0069d9 | #409cff |
+
+**Live change — notify(3), and two traps.** Settings posts
+`AppleInterfaceThemeChangedNotification` on `NSDistributedNotificationCenter`
+(`SettingsView.m:937`). PD's Foundation implements that as a notify(3) name
+**`org.puredarwin.distributed_notification`** plus a record log
+`/var/run/puredarwin-distnote.log` (magic `PNOT`, capped at 1 MiB;
+`NSDistributedNotificationCenter.m:44,52-68,260`), and `notifyd` runs (pid 4).
+Verified end to end: a second process registered on that name woke on the fd the
+moment a Foundation poster fired the notification (log 417 → 628 bytes).
+
+1. CF's *own* distributed center uses a different wire name,
+   `org.puredarwin.distnote.<name>`
+   (`CFNotificationCenter_PureDarwin.c:116`, `:26` of the post path), so a
+   `CFNotificationCenterGetDistributedCenter` observer never hears a Foundation
+   post. Register on the Foundation name.
+2. CF's observer registers with `notify_register_dispatch(...,
+   dispatch_get_main_queue(), ...)`. Quester on PD uses the wayland QPA, so Qt's
+   kqueue dispatcher runs and **the dispatch main queue is never drained** — a
+   dispatch-based handler would sit dead. Use
+   `notify_register_file_descriptor(name, &fd, 0, &token)` and hand `fd` to a
+   `QSocketNotifier`; fall back to a re-read on application activate.
+
+**Cache rule (measured).** `CFPreferencesCopyAppValue` caches in-process: after
+another process wrote the plist, a plain re-read still returned the old value;
+the same read *after* `CFPreferencesAppSynchronize(domain)` returned the new one.
+So every refresh must be synchronize-then-read, which is exactly what
+`NSAppearance.m` and `controlAccentColor` do.
+
+**HOME caveat.** PD's CF resolves the user domain through
+`getpwuid(getuid())->pw_dir`, not `$HOME` (probe: `$HOME` was a temp dir, the
+read still returned the real `AppleAccentColor=5`). A temp-`HOME` test run
+therefore still sees the real desktop's appearance — desirable here, but it means
+temp `HOME` is *not* preference isolation.
+
+**What this replaces.** The last three `setEnvIfUnset` calls of
+`applyPureDarwinEnvironment()` in `src/main.cpp` (`MATERIAL_THEME=Dark`,
+`_ACCENT=#0078d4`, `_FOREGROUND=#ffffff`) and the same keys in
+`puredarwin/net.helltop.quester.plist.in:85-91` hard-wire a dark, Windows-blue
+app onto a light, purple desktop. Style env vars alone cannot produce light
+either: forcing `MATERIAL_THEME=Light` + `FOREGROUND=#000000` on the installed
+bundle left every surface dark — across the 32 000 px header band the brightest
+pixel was 26/255 and none exceeded 180 — because `qml/main.qml:29-47` supplies
+the dark fallbacks whenever `QUESTER_NO_PLATFORM_THEME=1`. Light mode has to come
+from the QML side through `SystemTheme.colorSchemeDark`, which is what §4 wires.
 
 ## Verification
 
@@ -192,6 +293,14 @@ inside a single bar.
   ledger) to cover the standalone `isMask` icons.
 - PureDarwin guest: build on-branch, 10/10 grabs on the RHI/vulkan path,
   NAV-PROBE parity, then restore `/Applications/Quester.app` to v1.7.0.
+- PureDarwin appearance gate: with the desktop as configured (light,
+  `AppleAccentColor=5`), a clean-environment run must come up light with a
+  purple accent — no `QT_QUICK_CONTROLS_MATERIAL_*` in the environment at all.
+  Sample the header/footer crops and require the surface luminance to sit in the
+  `windowBackgroundColor` light band (≈237/255) with icon pixels within 15% of
+  `themeTextColor`. Then flip `AppleInterfaceStyle` to `Dark` in the guest's
+  global domain, and confirm the running app follows without a restart (the
+  notify-fd path); restore it afterwards.
 - Software-backend shots still captured for layout regressions, with the icon
   color caveat excluded from the gate.
 
