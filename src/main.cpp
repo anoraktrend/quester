@@ -1139,96 +1139,71 @@ auto main(int argc, char *argv[]) -> int
                 trayIcon.setWindow(win);
 #endif
 
-                // Debug: offscreen screenshot capture of the library view modes.
-                // Enable with QUESTER_SHOTS_DIR=/path/to/dir
+                // Debug: offscreen screenshot capture of every view
+                // (QUESTER_SHOTS_DIR=/path/to/dir, optional QUESTER_SHOTS_SIZE=WxH).
                 if (!qEnvironmentVariableIsEmpty("QUESTER_SHOTS_DIR")) {
                     const QString shotsDir = qEnvironmentVariable("QUESTER_SHOTS_DIR");
                     QDir().mkpath(shotsDir);
                     QQuickItem *coverFlow = win->findChild<QQuickItem *>(QStringLiteral("coverFlow"));
-                    const QStringList modes = {QStringLiteral("tracks"), QStringLiteral("grid"),
-                                               QStringLiteral("artists")};
-                    int delay = 1500;
-                    for (const QString &mode : modes) {
-                        QTimer::singleShot(delay, win, [win, coverFlow, mode, &albumModel, &artistModel]() {
+                    const QByteArray size = qEnvironmentVariable("QUESTER_SHOTS_SIZE").toUtf8();
+                    if (size.contains('x')) {
+                        const QList<QByteArray> wh = size.split('x');
+                        win->setWidth(wh.value(0).toInt());
+                        win->setHeight(wh.value(1).toInt());
+                        qDebug() << "SHOT: window resized to" << win->width() << "x" << win->height();
+                    }
+                    struct Shot { QString label; QString mode; QString state; };
+                    // Seven states, library modes broken out. albumDetailView and settingsView
+                    // are entered with no selection: the chrome is what is under test.
+                    const QList<Shot> shots = {
+                        {QStringLiteral("libraryView_tracks"), QStringLiteral("tracks"), QString()},
+                        {QStringLiteral("libraryView_grid"), QStringLiteral("grid"), QString()},
+                        {QStringLiteral("libraryView_artists"), QStringLiteral("artists"), QString()},
+                        {QStringLiteral("queueView"), QString(), QStringLiteral("queueView")},
+                        {QStringLiteral("visualizerView"), QString(), QStringLiteral("visualizerView")},
+                        {QStringLiteral("playlistsView"), QString(), QStringLiteral("playlistsView")},
+                        {QStringLiteral("wrappedView"), QString(), QStringLiteral("wrappedView")},
+                        {QStringLiteral("albumDetailView"), QString(), QStringLiteral("albumDetailView")},
+                        {QStringLiteral("settingsView"), QString(), QStringLiteral("settingsView")},
+                    };
+                    int ms = 1500;
+                    for (const Shot &shot : shots) {
+                        const QString label = shot.label;
+                        const QString mode = shot.mode;
+                        const QString state = shot.state;
+                        QTimer::singleShot(ms, win, [coverFlow, win, &albumModel, &artistModel,
+                                                     mode, state, label]() {
                             if (coverFlow) {
-                                coverFlow->setProperty("viewMode", mode);
-                                qDebug() << "SHOT: switched to view mode" << mode
-                                         << "| coverFlow state:" << coverFlow->property("state").toString();
-                                // Dump visibility/size of each library view
-                                const QStringList names = {QStringLiteral("tracksView"), QStringLiteral("artistGridView"),
-                                                           QStringLiteral("albumGridView")};
-                                for (const QString &n : names) {
-                                    if (QQuickItem *it = win->findChild<QQuickItem *>(n)) {
-                                        qDebug() << "  " << n << "visible:" << it->isVisible()
-                                                 << "opacity:" << it->opacity()
-                                                 << "size:" << it->width() << "x" << it->height()
-                                                 << "count:" << it->property("count")
-                                                 << "contentY:" << it->property("contentY");
-                                    } else {
-                                        qDebug() << "  " << n << "NOT FOUND";
-                                    }
-                                }
-                                qDebug() << "  albumModel rows:" << albumModel.rowCount()
-                                         << "| artistModel rows:" << artistModel.rowCount();
+                                if (!mode.isEmpty())
+                                    coverFlow->setProperty("viewMode", mode);
+                                if (!state.isEmpty())
+                                    coverFlow->setProperty("state", state);
                             }
+                            QObject *queueModel =
+                                win->findChild<QObject *>(QStringLiteral("queueTracksModel"));
+                            qDebug() << "SHOT:" << label
+                                     << "| state:" << (coverFlow ? coverFlow->property("state").toString()
+                                                                 : QStringLiteral("no coverFlow"))
+                                     << "| albumModel rows:" << albumModel.rowCount()
+                                     << "| artistModel rows:" << artistModel.rowCount()
+                                     << "| queue rows:"
+                                     << (queueModel ? queueModel->property("count").toString()
+                                                    : QStringLiteral("n/a"));
                         });
-                        delay += 900;
-                        QTimer::singleShot(delay, win, [win, mode, shotsDir]() {
+                        ms += 1200;
+                        QTimer::singleShot(ms, win, [win, shotsDir, label]() {
                             const QImage img = win->grabWindow();
-                            const QString path = shotsDir + "/shot_" + mode + ".png";
+                            const QString path = shotsDir + "/shot_" + label + ".png";
                             if (img.save(path))
                                 qDebug() << "SHOT SAVED:" << path;
                             else
                                 qWarning() << "SHOT FAILED:" << path;
                         });
-                        delay += 200;
+                        ms += 300;
                     }
-                    // Final shots: visualizer view, then queue view (over live visualizer)
-                    QTimer::singleShot(delay + 500, win, [coverFlow]() {
-                        if (coverFlow)
-                            coverFlow->setProperty("state", QStringLiteral("visualizerView"));
-                    });
-                    QTimer::singleShot(delay + 2200, win, [win, shotsDir]() {
-                        const QImage img = win->grabWindow();
-                        const QString path = shotsDir + "/shot_visualizer.png";
-                        if (img.save(path))
-                            qDebug() << "SHOT SAVED:" << path;
-                    });
-                    QTimer::singleShot(delay + 2500, win, [coverFlow]() {
-                        if (coverFlow)
-                            coverFlow->setProperty("state", QStringLiteral("queueView"));
-                    });
-                    QTimer::singleShot(delay + 4200, win, [win, shotsDir]() {
-                        if (QObject *lm = win->findChild<QObject *>(QStringLiteral("queueTracksModel"))) {
-                            const QVariant cnt = lm->property("count");
-                            qDebug() << "QUEUE-PANEL count:" << cnt;
-                            if (cnt.isValid() && cnt.toInt() > 0) {
-                                QVariant row;
-                                if (QMetaObject::invokeMethod(lm, "get", Q_RETURN_ARG(QVariant, row), Q_ARG(int, 0)))
-                                    qDebug() << "QUEUE-PANEL row0:" << row.toMap();
-                            }
-                        }
-                        const QImage img = win->grabWindow();
-                        const QString path = shotsDir + "/shot_queue.png";
-                        if (img.save(path))
-                            qDebug() << "SHOT SAVED:" << path;
-                    });
-                    // Album detail view: its chrome uses Kirigami.ActionToolBar and a
-                    // plain Button.icon.name, a different icon path than the library
-                    // views. selectedAlbum stays null; the header still renders.
-                    QTimer::singleShot(delay + 4500, win, [coverFlow]() {
-                        if (coverFlow)
-                            coverFlow->setProperty("state", QStringLiteral("albumDetailView"));
-                    });
-                    QTimer::singleShot(delay + 5700, win, [win, shotsDir]() {
-                        const QImage img = win->grabWindow();
-                        const QString path = shotsDir + "/shot_albumdetail.png";
-                        if (img.save(path))
-                            qDebug() << "SHOT SAVED:" << path;
-                    });
                     // Global drawer: on macOS/PD this is Kirigami's menu mode, whose
                     // entries take the style's own palette rather than the app's.
-                    QTimer::singleShot(delay + 6000, win, [win]() {
+                    QTimer::singleShot(ms, win, [win]() {
                         const QVariant drawer = win->property("globalDrawer");
                         if (auto *obj = qvariant_cast<QObject *>(drawer)) {
                             qDebug() << "DRAWER isMenu:" << obj->property("isMenu")
@@ -1239,13 +1214,14 @@ auto main(int argc, char *argv[]) -> int
                             qDebug() << "DRAWER not found";
                         }
                     });
-                    QTimer::singleShot(delay + 7500, win, [win, shotsDir]() {
+                    ms += 1500;
+                    QTimer::singleShot(ms, win, [win, shotsDir]() {
                         const QImage img = win->grabWindow();
                         const QString path = shotsDir + "/shot_drawer.png";
                         if (img.save(path))
                             qDebug() << "SHOT SAVED:" << path;
                     });
-                    QTimer::singleShot(delay + 7800, win, []() { QCoreApplication::exit(0); });
+                    QTimer::singleShot(ms + 300, win, []() { QCoreApplication::exit(0); });
                 }
 
                 // Debug: exercise the view-navigation model (QUESTER_NAV_PROBE=1).

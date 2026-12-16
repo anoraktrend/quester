@@ -975,26 +975,18 @@ Kirigami.ApplicationWindow {
             height: Qt.platform.os === "android" ? 84 : 100
             z: 20
 
+            // The single player footer: seek bar, transport row, now-playing block.
             Item {
-                id: standardControls
+                id: playerControls
                 anchors.fill: parent
-                visible: coverFlow.state !== "visualizerView"
-                         && coverFlow.state !== "queueView"
-                         && coverFlow.state !== "playlistsView"
-                         && coverFlow.state !== "libraryView"
 
-                Rectangle {
-                    anchors.fill: parent
-                    color: themeBackgroundColor
-                }
+                Rectangle { anchors.fill: parent; color: themeBackgroundColor }
 
                 Slider {
                     id: progressBar
                     anchors.left: parent.left
                     anchors.right: parent.right
                     anchors.top: parent.top
-                    // Leave the ends of the bar free for the Android shuffle and
-                    // repeat toggles below.
                     anchors.leftMargin: Qt.platform.os === "android" ? 46 : 20
                     anchors.rightMargin: Qt.platform.os === "android" ? 46 : 20
                     hoverEnabled: true
@@ -1039,239 +1031,13 @@ Kirigami.ApplicationWindow {
                     }
                 }
 
-                // Android: the two modes that used to be desktop-only text
-                // buttons, at the ends of the seek bar.
-                AndroidSeekToggle {
-                    visible: Qt.platform.os === "android"
-                    anchors.left: parent.left
-                    anchors.leftMargin: 6
-                    anchors.verticalCenter: progressBar.verticalCenter
-                    glyph: "shuffle"
-                    breezeName: "media-playlist-shuffle"
-                    active: QueueManager.shuffle
-                    tip: QueueManager.shuffle ? qsTr("Disable shuffle") : qsTr("Enable shuffle")
-                    onClicked: QueueManager.setShuffle(!QueueManager.shuffle)
-                }
-                AndroidSeekToggle {
-                    id: standardRepeatToggle
-                    visible: Qt.platform.os === "android"
-                    property int mode: QueueManager.loopMode
-                    anchors.right: parent.right
-                    anchors.rightMargin: 6
-                    anchors.verticalCenter: progressBar.verticalCenter
-                    glyph: mode === 2 ? "repeat_one" : "repeat"
-                    breezeName: mode === 2 ? "media-playlist-repeat-song" : "media-playlist-repeat"
-                    active: mode !== 0
-                    tip: mode === 0 ? qsTr("Repeat: Off")
-                                    : (mode === 1 ? qsTr("Repeat: All") : qsTr("Repeat: One"))
-                    onClicked: {
-                        if (mode === 0) QueueManager.setLoopMode(1)
-                        else if (mode === 1) QueueManager.setLoopMode(2)
-                        else QueueManager.setLoopMode(0)
-                    }
-                }
-
-                RowLayout {
-                    anchors.top: progressBar.bottom
-                    anchors.bottom: parent.bottom
-                    anchors.left: parent.left
-                    anchors.right: parent.right
-                    anchors.leftMargin: Qt.platform.os === "android" ? 16 : 20
-                    anchors.rightMargin: Qt.platform.os === "android" ? 16 : 20
-                    spacing: Qt.platform.os === "android" ? 12 : 20
-
-                    Item {
-                        Layout.fillWidth: true
-                        Layout.fillHeight: true
-
-                        Rectangle {
-                            id: footerAlbumArt
-                            width: Qt.platform.os === "android" ? 48 : 64
-                            height: width
-                            anchors.left: parent.left
-                            anchors.verticalCenter: parent.verticalCenter
-                            color: themeViewBackgroundColor
-                            visible: coverFlow.state === "libraryView"
-                            radius: 4
-                            clip: true
-                            Image {
-                                anchors.fill: parent
-                                source: coverFlow.currentAlbumArt
-                                fillMode: Image.PreserveAspectCrop
-                            }
-                        }
-
-                        ColumnLayout {
-                            anchors.left: footerAlbumArt.visible ? footerAlbumArt.right : parent.left
-                            anchors.leftMargin: footerAlbumArt.visible ? 12 : 0
-                            anchors.right: parent.right
-                            anchors.verticalCenter: parent.verticalCenter
-                            spacing: 2
-
-                            Text {
-                                text: MediaPlayerManager.currentMetadata.title || nowPlayingTitle
-                                font.pixelSize: 18 * fontScale
-                                font.bold: true
-                                color: themeTextColor
-                                Layout.fillWidth: true
-                                wrapMode: Text.WrapAtWordBoundaryOrAnywhere
-                                maximumLineCount: 2
-                                elide: Text.ElideRight
-                            }
-                            Text {
-                                text: {
-                                    var meta = MediaPlayerManager.currentMetadata
-                                    var line = meta.artist || nowPlayingArtist || ""
-                                    if (meta.album) line += (line ? " — " : "") + meta.album
-                                    return line
-                                }
-                                font.pixelSize: 14 * fontScale
-                                color: themeTextColor
-                                Layout.fillWidth: true
-                                wrapMode: Text.WrapAtWordBoundaryOrAnywhere
-                                maximumLineCount: 2
-                                elide: Text.ElideRight
-                            }
-                        }
-
-                        MouseArea {
-                            anchors.fill: parent
-                            hoverEnabled: true
-                            cursorShape: Qt.PointingHandCursor
-                            onClicked: window.toggleQueueVisualizer()
-                        }
-                    }
-
-                    RowLayout { spacing: 8
-                        Button {
-                            icon.name: QueueManager.shuffle ? "media-playlist-shuffle" : "media-playlist-normal"
-                            icon.color: QueueManager.shuffle ? themeHighlightColor : themeTextColor
-                            text: QueueManager.shuffle ? qsTr("Shuffle: Enabled") : qsTr("Shuffle: Disabled")
-                            highlighted: QueueManager.shuffle
-                            flat: !QueueManager.shuffle
-                            visible: Qt.platform.os !== "android"
-                            onClicked: QueueManager.setShuffle(!QueueManager.shuffle)
-                            ToolTip.visible: hovered
-                            ToolTip.text: qsTr("Toggle shuffle")
-                        }
-                        Button {
-                            contentItem: MIcon { glyph: "skip_previous"; breezeName: "media-skip-backward"; size: 22 * fontScale; color: themeTextColor }
-                            flat: true
-                            Layout.preferredWidth: Qt.platform.os === "android" ? 40 : -1
-                            Layout.preferredHeight: Qt.platform.os === "android" ? 40 : -1
-                            onClicked: MediaPlayerManager.previous()
-                            ToolTip.visible: hovered
-                            ToolTip.text: qsTr("Previous")
-                        }
-                        Button {
-                            contentItem: MIcon { glyph: MediaPlayerManager.state === MediaPlayerManager.Playing ? "pause" : "play_arrow"; breezeName: MediaPlayerManager.state === MediaPlayerManager.Playing ? "media-playback-pause" : "media-playback-start"; size: 24 * fontScale; color: themeHighlightedTextColor }
-                            // Anchor the disc to the glyph, not to the button: the
-                            // button can be wider/taller than the icon, and the
-                            // footer row clips anything that overflows it.
-                            background: Rectangle { anchors.centerIn: parent.contentItem; width: Math.min(parent.width, parent.height); height: width; radius: width / 2; color: themeHighlightColor }
-                            Layout.preferredWidth: Qt.platform.os === "android" ? 52 : 48
-                            Layout.preferredHeight: Qt.platform.os === "android" ? 52 : 48
-                            onClicked: MediaPlayerManager.state === MediaPlayerManager.Playing ? MediaPlayerManager.pause() : MediaPlayerManager.play()
-                            ToolTip.visible: hovered
-                            ToolTip.text: qsTr("Play/Pause")
-                        }
-                        Button {
-                            contentItem: MIcon { glyph: "skip_next"; breezeName: "media-skip-forward"; size: 22 * fontScale; color: themeTextColor }
-                            flat: true
-                            Layout.preferredWidth: Qt.platform.os === "android" ? 40 : -1
-                            Layout.preferredHeight: Qt.platform.os === "android" ? 40 : -1
-                            onClicked: MediaPlayerManager.next()
-                            ToolTip.visible: hovered
-                            ToolTip.text: qsTr("Next")
-                        }
-                        Button {
-                            id: repeatButton
-                            property int mode: QueueManager.loopMode
-                            // The MIcon is a separate component scope: it cannot
-                            // see the Button's `mode` property, so resolve the
-                            // icon through the button id.
-                            contentItem: MIcon { glyph: repeatButton.mode === 2 ? "repeat_one" : "repeat"; breezeName: repeatButton.mode === 1 ? "media-playlist-repeat" : (repeatButton.mode === 2 ? "media-playlist-repeat-song" : "media-playlist-repeat"); size: 20 * fontScale; color: repeatButton.mode === 0 ? themeTextColor : themeHighlightColor }
-                            opacity: mode === 0 ? 0.6 : 1
-                            flat: true
-                            visible: Qt.platform.os !== "android"
-                            onClicked: {
-                                if (mode === 0) QueueManager.setLoopMode(1)
-                                else if (mode === 1) QueueManager.setLoopMode(2)
-                                else QueueManager.setLoopMode(0)
-                            }
-                            ToolTip.visible: hovered
-                            ToolTip.text: mode === 0 ? qsTr("Repeat: Off") : (mode === 1 ? qsTr("Repeat: All") : qsTr("Repeat: One"))
-                        }
-                    }
-                }
-            }
-
-            Item {
-                id: visualizerControls
-                anchors.fill: parent
-                visible: coverFlow.state === "visualizerView"
-                         || coverFlow.state === "queueView"
-                         || coverFlow.state === "playlistsView"
-                         || coverFlow.state === "libraryView"
-
-                Rectangle { anchors.fill: parent; color: themeBackgroundColor }
-
-                Slider {
-                    id: unifiedProgressBar
-                    anchors.left: parent.left
-                    anchors.right: parent.right
-                    anchors.top: parent.top
-                    anchors.leftMargin: Qt.platform.os === "android" ? 46 : 20
-                    anchors.rightMargin: Qt.platform.os === "android" ? 46 : 20
-                    hoverEnabled: true
-                    from: 0
-                    to: MediaPlayerManager.duration > 0 ? MediaPlayerManager.duration : 1
-                    onMoved: MediaPlayerManager.seek(value)
-
-                    Rectangle {
-                        parent: unifiedProgressBar.background
-                        width: unifiedProgressBar.visualPosition * parent.width
-                        height: parent.height
-                        radius: 3
-                        color: themeHighlightColor
-                    }
-
-                    Binding on value {
-                        when: !unifiedProgressBar.pressed
-                        value: MediaPlayerManager.position
-                    }
-
-                    background: Rectangle {
-                        x: unifiedProgressBar.leftPadding
-                        y: unifiedProgressBar.topPadding + unifiedProgressBar.availableHeight / 2 - height / 2
-                        implicitWidth: 200
-                        implicitHeight: 6
-                        width: unifiedProgressBar.availableWidth
-                        height: implicitHeight
-                        color: Qt.rgba(themeTextColor.r, themeTextColor.g, themeTextColor.b, 0.2)
-                        radius: 3
-                    }
-
-                    handle: Rectangle {
-                        x: unifiedProgressBar.leftPadding + unifiedProgressBar.visualPosition * (unifiedProgressBar.availableWidth - width)
-                        y: unifiedProgressBar.topPadding + unifiedProgressBar.availableHeight / 2 - height / 2
-                        implicitWidth: 16
-                        implicitHeight: 16
-                        radius: 8
-                        color: themeHighlightColor
-                        border.color: Qt.rgba(themeTextColor.r, themeTextColor.g, themeTextColor.b, 0.2)
-                        border.width: 1
-                        visible: unifiedProgressBar.pressed || unifiedProgressBar.hovered
-                    }
-                }
-
                 // Same treatment as the other phone footer: shuffle and repeat
                 // at the ends of the seek bar.
                 AndroidSeekToggle {
                     visible: Qt.platform.os === "android"
                     anchors.left: parent.left
                     anchors.leftMargin: 6
-                    anchors.verticalCenter: unifiedProgressBar.verticalCenter
+                    anchors.verticalCenter: progressBar.verticalCenter
                     glyph: "shuffle"
                     breezeName: "media-playlist-shuffle"
                     active: QueueManager.shuffle
@@ -1279,12 +1045,12 @@ Kirigami.ApplicationWindow {
                     onClicked: QueueManager.setShuffle(!QueueManager.shuffle)
                 }
                 AndroidSeekToggle {
-                    id: unifiedRepeatToggle
+                    id: repeatToggle
                     visible: Qt.platform.os === "android"
                     property int mode: QueueManager.loopMode
                     anchors.right: parent.right
                     anchors.rightMargin: 6
-                    anchors.verticalCenter: unifiedProgressBar.verticalCenter
+                    anchors.verticalCenter: progressBar.verticalCenter
                     glyph: mode === 2 ? "repeat_one" : "repeat"
                     breezeName: mode === 2 ? "media-playlist-repeat-song" : "media-playlist-repeat"
                     active: mode !== 0
@@ -1300,7 +1066,7 @@ Kirigami.ApplicationWindow {
                 Button {
                     anchors.left: parent.left
                     anchors.leftMargin: Qt.platform.os === "android" ? 12 : 20
-                    anchors.top: unifiedProgressBar.bottom
+                    anchors.top: progressBar.bottom
                     anchors.bottom: parent.bottom
                     visible: coverFlow.state !== "libraryView"
                     text: qsTr("Back")
@@ -1317,7 +1083,7 @@ Kirigami.ApplicationWindow {
                     height: width
                     anchors.left: parent.left
                     anchors.leftMargin: Qt.platform.os === "android" ? 16 : 20
-                    anchors.top: unifiedProgressBar.bottom
+                    anchors.top: progressBar.bottom
                     anchors.topMargin: Qt.platform.os === "android" ? 2 : 4
                     visible: coverFlow.state === "libraryView"
                     color: themeViewBackgroundColor
@@ -1335,7 +1101,7 @@ Kirigami.ApplicationWindow {
 
                 RowLayout {
                     anchors.horizontalCenter: parent.horizontalCenter
-                    anchors.top: unifiedProgressBar.bottom
+                    anchors.top: progressBar.bottom
                     anchors.bottom: parent.bottom
                     spacing: Qt.platform.os === "android" ? 8 : 10 * controlScale
 
@@ -1379,11 +1145,11 @@ Kirigami.ApplicationWindow {
                         ToolTip.text: qsTr("Next")
                     }
                     Button {
-                        id: unifiedRepeatButton
+                        id: repeatButton
                         property int mode: QueueManager.loopMode
                         // Same scope rule as the compact footer: the MIcon
                         // cannot see the Button's `mode` without an id.
-                        contentItem: MIcon { glyph: unifiedRepeatButton.mode === 2 ? "repeat_one" : "repeat"; breezeName: unifiedRepeatButton.mode === 2 ? "media-playlist-repeat-song" : "media-playlist-repeat"; size: 26 * controlScale * fontScale; color: unifiedRepeatButton.mode === 0 ? themeTextColor : themeHighlightColor }
+                        contentItem: MIcon { glyph: repeatButton.mode === 2 ? "repeat_one" : "repeat"; breezeName: repeatButton.mode === 2 ? "media-playlist-repeat-song" : "media-playlist-repeat"; size: 26 * controlScale * fontScale; color: repeatButton.mode === 0 ? themeTextColor : themeHighlightColor }
                         opacity: mode === 0 ? 0.6 : 1
                         flat: true
                         visible: Qt.platform.os !== "android"
@@ -1401,7 +1167,7 @@ Kirigami.ApplicationWindow {
                 ColumnLayout {
                     anchors.right: parent.right
                     anchors.rightMargin: Qt.platform.os === "android" ? 12 : 20
-                    anchors.top: unifiedProgressBar.bottom
+                    anchors.top: progressBar.bottom
                     anchors.bottom: parent.bottom
                     width: Qt.platform.os === "android" ? Math.min(84, parent.width * 0.24)
                                                        : Math.min(200, parent.width * 0.25)
@@ -1428,9 +1194,7 @@ Kirigami.ApplicationWindow {
                         horizontalAlignment: Text.AlignRight
                     }
                     TapHandler {
-                        enabled: coverFlow.state === "libraryView"
-                                 || coverFlow.state === "queueView"
-                                 || coverFlow.state === "visualizerView"
+                        enabled: coverFlow.state !== "settingsView"
                         onTapped: window.toggleQueueVisualizer()
                     }
                 }
