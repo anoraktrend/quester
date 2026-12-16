@@ -1290,6 +1290,20 @@ auto main(int argc, char *argv[]) -> int
                         goView("queueView");
                         QMetaObject::invokeMethod(win, "toggleQueueVisualizer");
                     });
+                    // openPlaylists must record through goView, not its own slot.
+                    add("playlists-a", [coverFlow, goView]() {
+                        goView("libraryView");
+                        QMetaObject::invokeMethod(coverFlow, "openPlaylists");
+                    });
+                    add("playlists-b", goBack);
+                    // The no-art / empty-queue early return of animateAlbumArtIntoFlow still
+                    // has to record, or Back from the visualizer is stranded.
+                    add("art-early-return", [win, goView]() {
+                        goView("libraryView");
+                        QMetaObject::invokeMethod(win, "animateAlbumArtIntoFlow",
+                                                  Q_ARG(QVariant, QVariant()));
+                    });
+                    add("early-return-back", goBack);
                     int ms = 1200;
                     for (const auto &step : steps) {
                         const QString label = step.label;

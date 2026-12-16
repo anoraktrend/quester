@@ -77,7 +77,7 @@ Kirigami.ApplicationWindow {
         albumDetailView.selectedAlbum = albumModel
         trackModel.setAlbumFilter(name, artist,
                                   albumModel.musicBrainzAlbumId, albumModel.year)
-        coverFlow.state = "albumDetailView"
+        coverFlow.goView("albumDetailView")
     }
 
     // Append a whole album to the queue without playing or replacing it
@@ -194,7 +194,7 @@ Kirigami.ApplicationWindow {
 
     function animateAlbumArtIntoFlow(sourceItem) {
         if (!sourceItem || !coverFlow.currentAlbumArt || QueueManager.count === 0) {
-            coverFlow.state = "visualizerView"
+            coverFlow.goView("visualizerView")
             return
         }
 
@@ -209,7 +209,7 @@ Kirigami.ApplicationWindow {
         albumArtTransition.width = sourceItem.width
         albumArtTransition.height = sourceItem.height
         albumArtTransition.visible = true
-        coverFlow.state = "visualizerView"
+        coverFlow.goView("visualizerView")
 
         Qt.callLater(function() {
             var selectedItem = queueTrackFlow.currentItem
@@ -401,7 +401,7 @@ Kirigami.ApplicationWindow {
         // Android system back leaves the settings view instead of the app
         if (Qt.platform.os === "android" && coverFlow.state === "settingsView") {
             close.accepted = false
-            coverFlow.state = "libraryView"
+            coverFlow.goBack()
         }
     }
 
@@ -771,7 +771,7 @@ Kirigami.ApplicationWindow {
                     Layout.preferredHeight: 40
                     flat: true
                     contentItem: MIcon { glyph: "arrow_back"; breezeName: "go-previous"; size: 22; color: window.themeTextColor }
-                    onClicked: coverFlow.state = coverFlow.playlistReturnView
+                    onClicked: coverFlow.goBack()
                     ToolTip.visible: hovered
                     ToolTip.text: qsTr("Back")
                 }
@@ -799,10 +799,10 @@ Kirigami.ApplicationWindow {
         // rendered by the custom topContent list below with explicit colors.
         actions: [
             Kirigami.Action { icon.name: "view-refresh"; text: qsTr("Refresh Library"); visible: Qt.platform.os !== "android"; onTriggered: libraryScanner.rescanAll() },
-            Kirigami.Action { icon.name: "document-open-folder"; text: qsTr("Library"); visible: Qt.platform.os !== "android"; onTriggered: coverFlow.state = "libraryView" },
+            Kirigami.Action { icon.name: "document-open-folder"; text: qsTr("Library"); visible: Qt.platform.os !== "android"; onTriggered: coverFlow.goView("libraryView") },
             Kirigami.Action { icon.name: "media-optical-audio"; text: qsTr("Album Roulette"); visible: Qt.platform.os !== "android"; onTriggered: spinAlbumRoulette() },
-            Kirigami.Action { icon.name: "view-statistics"; text: qsTr("Wrapped"); visible: Qt.platform.os !== "android"; onTriggered: coverFlow.state = "wrappedView" },
-            Kirigami.Action { icon.name: "configure"; text: qsTr("Settings"); visible: Qt.platform.os !== "android"; onTriggered: coverFlow.state = "settingsView" }
+            Kirigami.Action { icon.name: "view-statistics"; text: qsTr("Wrapped"); visible: Qt.platform.os !== "android"; onTriggered: coverFlow.goView("wrappedView") },
+            Kirigami.Action { icon.name: "configure"; text: qsTr("Settings"); visible: Qt.platform.os !== "android"; onTriggered: coverFlow.goView("settingsView") }
         ]
 
         topContent: [
@@ -821,7 +821,7 @@ Kirigami.ApplicationWindow {
                     glyph: "library_music"
                     breezeName: "document-open-folder"
                     labelText: qsTr("Library")
-                    onClicked: { window.globalDrawer.close(); coverFlow.state = "libraryView" }
+                    onClicked: { window.globalDrawer.close(); coverFlow.goView("libraryView") }
                 }
                 AndroidDrawerEntry {
                     glyph: "album"
@@ -833,7 +833,7 @@ Kirigami.ApplicationWindow {
                     glyph: "bar_chart"
                     breezeName: "view-statistics"
                     labelText: qsTr("Wrapped")
-                    onClicked: { window.globalDrawer.close(); coverFlow.state = "wrappedView" }
+                    onClicked: { window.globalDrawer.close(); coverFlow.goView("wrappedView") }
                 }
                 // The phone footer is too narrow for shuffle/repeat buttons
                 AndroidDrawerEntry {
@@ -857,7 +857,7 @@ Kirigami.ApplicationWindow {
                     glyph: "settings"
                     breezeName: "configure"
                     labelText: qsTr("Settings")
-                    onClicked: { window.globalDrawer.close(); coverFlow.state = "settingsView" }
+                    onClicked: { window.globalDrawer.close(); coverFlow.goView("settingsView") }
                 }
             }
         ]
@@ -908,7 +908,7 @@ Kirigami.ApplicationWindow {
         topPadding: Qt.platform.os === "android" ? 0 : padding + SafeArea.margins.top
 
         function goToVisualizer() {
-            coverFlow.state = "visualizerView"
+            coverFlow.goView("visualizerView")
         }
 
         title: qsTr("Quester")
@@ -964,7 +964,7 @@ Kirigami.ApplicationWindow {
                 text: qsTr("Back")
                 icon.name: "go-previous"
                 visible: Qt.platform.os !== "android" && coverFlow.state === "playlistsView"
-                onTriggered: coverFlow.state = coverFlow.playlistReturnView
+                onTriggered: coverFlow.goBack()
             }
 
         ]
@@ -1306,7 +1306,7 @@ Kirigami.ApplicationWindow {
                     text: qsTr("Back")
                     icon.name: "go-previous"
                     icon.color: themeTextColor
-                    onClicked: coverFlow.state = "libraryView"
+                    onClicked: coverFlow.goBack()
                     ToolTip.visible: hovered
                     ToolTip.text: qsTr("Return to library")
                 }
@@ -1441,7 +1441,6 @@ Kirigami.ApplicationWindow {
             id: coverFlow
             objectName: "coverFlow"
             property string viewMode: startViewMode === "flow" ? "tracks" : (startViewMode || "tracks")
-            property string playlistReturnView: "libraryView"
             // Where Back returns to. One slot, in memory only: the view tree is two
             // levels deep, so a stack would never reach a second frame.
             property string previousView: ""
@@ -1475,8 +1474,7 @@ Kirigami.ApplicationWindow {
             }
 
             function openPlaylists() {
-                playlistReturnView = state
-                state = "playlistsView"
+                goView("playlistsView")
             }
 
             // Refresh the data backing the current library mode
@@ -1877,7 +1875,7 @@ Kirigami.ApplicationWindow {
                 anchors.fill: parent
                 z: 1
                 albumArt: coverFlow.currentAlbumArt
-                onClicked: coverFlow.state = "libraryView"
+                onClicked: coverFlow.goView("libraryView")
             }
 
 
@@ -2572,7 +2570,7 @@ Kirigami.ApplicationWindow {
                 z: 2
                 visible: false
                 visualizerSettings: visualizerView.settings
-                onClosed: coverFlow.state = "libraryView"
+                onClosed: coverFlow.goBack()
             }
 
             // === ALBUM DETAIL VIEW (TRACK LIST) ===
@@ -2599,10 +2597,7 @@ Kirigami.ApplicationWindow {
                             Kirigami.Action {
                                 icon.name: "go-previous"
                                 text: qsTr("Back")
-                                onTriggered: {
-                                    coverFlow.state = "libraryView"
-                                    albumDetailView.selectedAlbum = null
-                                }
+                                onTriggered: coverFlow.goBack()
                             }
                         ]
                     }
