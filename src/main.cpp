@@ -407,7 +407,8 @@ auto main(int argc, char *argv[]) -> int
         std::cout << "  --minimized, -m           Start minimized to system tray\n";
         std::cout << "  --fullscreen, -f          Start in fullscreen mode\n";
 #ifdef __APPLE__
-        std::cout << "  --audio-source <source>   Set audio input source (coreaudio, fifo)\n";
+        std::cout << "  --audio-source <source>   Set visualiser audio source (decoder [default], "
+                     "coreaudio [microphone], fifo)\n";
 #else
         std::cout << "  --audio-source <source>   Set audio input source (pulseaudio, pipewire, fifo)\n";
 #endif

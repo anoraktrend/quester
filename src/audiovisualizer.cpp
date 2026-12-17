@@ -712,7 +712,14 @@ AudioVisualizer::AudioVisualizer(QObject *parent)
 #ifdef Q_OS_ANDROID
     m_audioSource = settings.value(QStringLiteral("audioSource"), QStringLiteral("decoder")).toString();
 #elif defined(__APPLE__)
-    m_audioSource = settings.value(QStringLiteral("audioSource"), QStringLiteral("coreaudio")).toString();
+    // The Core Audio path here is a *microphone* capture: setupAudioTap() binds
+    // kAudioHardwarePropertyDefaultInputDevice and enables the unit's input scope.
+    // It has never tapped what Quester plays, so on a Mac with a microphone the
+    // bars reacted to the room while the track the user was listening to went
+    // unvisualised.  Decoding the current track is what the other platforms give
+    // (PulseAudio taps the sink monitor, PipeWire taps Quester's stream), so it is
+    // the default here too.  --audio-source coreaudio still opts into the tap.
+    m_audioSource = settings.value(QStringLiteral("audioSource"), QStringLiteral("decoder")).toString();
 #else
     m_audioSource = settings.value(QStringLiteral("audioSource"), QStringLiteral("pipewire")).toString();
 #endif
@@ -935,6 +942,14 @@ void AudioVisualizer::start()
         qWarning() << "No suitable audio input created for this platform/configuration.";
         return;
     }
+
+    // Which of these sources was actually picked is not guessable from the bar
+    // motion, and the difference matters: FfmpegTapInput follows the track,
+    // CoreAudioInput follows the microphone, PulseAudio/PipeWire follow the stream
+    // leaving the player.  One line at startup settles a visualiser question that
+    // otherwise needs a screen recording to answer.
+    qInfo() << "Visualizer input:" << m_input->metaObject()->className()
+            << "audioSource:" << m_audioSource;
 
     connect(m_input,
             &AudioInput::dataReady,
@@ -1547,14 +1562,17 @@ OSStatus CoreAudioInput::audioTapCallback(void *inClientData, AudioUnitRenderAct
     return noErr;
 }
 
-// Quester's rule for hardware taps is the same on every platform: look for a
-// capture source first, and when the host has none, do not build a tap at all.
-// On Core Audio this is more than tidiness.  An AUHAL instance sits on the
-// default *output* device until CurrentDevice says otherwise, so the EnableIO
-// writes in setupAudioTap() land on the device carrying playback.  A machine
-// with no microphone gains nothing from that unit and can lose its sound: with
-// the output scope disabled the app keeps running, keeps counting frames, and
-// stays silent.
+// What this unit records is the microphone: CurrentDevice is set to the default
+// *input* device and only the input scope is enabled.  It is not a tap of Quester's
+// own output (that is the "decoder" source), which is why it is no longer the
+// default on Apple.
+//
+// Building it on a host with nothing to record is still worse than useless, because
+// an AUHAL instance sits on the default *output* device until CurrentDevice says
+// otherwise: the EnableIO writes below land on the hardware carrying playback.  The
+// user gains no visualiser and loses their sound - the app keeps running, keeps
+// counting frames, stays silent.  So probe for a capture device first and return
+// before touching a single property if there is none.
 [[maybe_unused]] static auto coreAudioCaptureDevice(AudioDeviceID *deviceOut) -> bool
 {
     AudioObjectPropertyAddress address = {
