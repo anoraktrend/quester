@@ -817,6 +817,65 @@ auto main(int argc, char *argv[]) -> int
     // Connect player to queue manager
     mediaPlayerManager.setQueueManager(&queueManager);
 
+    // Debug harness: start playback a few seconds after launch
+    // (QUESTER_DEBUG_AUTOPLAY=1).  Apple builds have neither MPRIS nor a system
+    // tray, and a Wayland session offers no way to inject input headlessly, so
+    // this is how the audio pipeline gets exercised without a hand on the UI.
+    // Pair it with a seeded "playbackQueue" setting or a scanned library.
+    if (qEnvironmentVariableIsSet("QUESTER_DEBUG_AUTOPLAY")) {
+        QTimer::singleShot(4000, &mediaPlayerManager, [&mediaPlayerManager, &queueManager]() {
+            qInfo() << "DEBUG AUTOPLAY: queue count" << queueManager.count()
+                    << "| state" << mediaPlayerManager.state() << "-> play()";
+            mediaPlayerManager.play();
+
+            // Watch the transport for half a minute: state, position and duration
+            // once a second is what tells a stall apart from a silent-but-running
+            // clock when nobody is looking at the screen.
+            for (int i = 1; i <= 30; ++i) {
+                QTimer::singleShot(1000 * i, &mediaPlayerManager, [&mediaPlayerManager, i]() {
+                    qInfo() << "DEBUG TICK" << i << "state" << mediaPlayerManager.state()
+                            << "position" << mediaPlayerManager.position()
+                            << "duration" << mediaPlayerManager.duration();
+                });
+            }
+        });
+    }
+
+    // Debug harness: drive the footer controls in order
+    // (QUESTER_DEBUG_CONTROLS=1).  This is exactly what the unified player bar
+    // calls, so pause/resume/seek/next/previous get exercised without a hand on
+    // the UI.  Needs QUESTER_DEBUG_AUTOPLAY to have started something to drive.
+    if (qEnvironmentVariableIsSet("QUESTER_DEBUG_AUTOPLAY")
+        && qEnvironmentVariableIsSet("QUESTER_DEBUG_CONTROLS")) {
+        struct Step { int ms; const char *what; };
+        const Step steps[] = {
+            {10000, "pause()"}, {13000, "play() (resume)"}, {16000, "seek(30000)"},
+            {19000, "next()"}, {22000, "previous()"}, {25000, "seek(45000)"},
+            {28000, "pause()"}, {31000, "play() (resume 2)"},
+        };
+        for (const Step &st : steps) {
+            QTimer::singleShot(st.ms, &mediaPlayerManager, [&mediaPlayerManager, st]() {
+                qInfo() << "DEBUG STEP" << st.what << "| before: state"
+                        << mediaPlayerManager.state() << "pos" << mediaPlayerManager.position();
+                const QByteArray what = st.what;
+                if (what == "pause()")
+                    mediaPlayerManager.pause();
+                else if (what.startsWith("play()"))
+                    mediaPlayerManager.play();
+                else if (what == "next()")
+                    mediaPlayerManager.next();
+                else if (what == "previous()")
+                    mediaPlayerManager.previous();
+                else if (what.contains("seek(30000)"))
+                    mediaPlayerManager.seek(30000);
+                else if (what.contains("seek(45000)"))
+                    mediaPlayerManager.seek(45000);
+                qInfo() << "DEBUG STEP" << st.what << "| after: state"
+                        << mediaPlayerManager.state() << "pos" << mediaPlayerManager.position();
+            });
+        }
+    }
+
     // Create SettingsWrapper
     SettingsWrapper settingsWrapper;
 
