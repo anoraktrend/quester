@@ -915,9 +915,9 @@ void AudioVisualizer::start()
         if (hardware->running()) {
             m_input = hardware;
         } else {
-            // PureDarwin has no capture device, so there is nothing to record.
-            // The music is still visible: decode the track the player is playing.
-            qWarning() << "Falling back to decoded audio for the visualizer";
+            // Nothing to record, but the music is still visible: decode the
+            // track the player is playing.
+            qInfo() << "Visualizer source: decoded audio (no capture device)";
             delete hardware;
 #ifdef QUESTER_HAVE_LIBAV
             m_input = new FfmpegTapInput(this);
@@ -1462,6 +1462,11 @@ void AudioVisualizer::computeBarRanges()
 }
 
 #ifdef __APPLE__
+// "Nothing to capture" as returned by setupAudioTap().  This is Apple's
+// kAudioNotFoundError ('notf', -4), spelled locally because PureDarwin ships no
+// MacErrors.h for the constant.
+static const OSStatus kQuesterNoCaptureDevice = -4;
+
 CoreAudioInput::CoreAudioInput(QObject *parent) : AudioInput(parent)
 {
     // Set up stream format (16-bit PCM, 44.1kHz, stereo)
@@ -1491,8 +1496,14 @@ void CoreAudioInput::start()
         return;
     }
 
-    if (setupAudioTap() != noErr) {
-        qWarning() << "Failed to set up Core Audio Tap";
+    const OSStatus status = setupAudioTap();
+    if (status != noErr) {
+        // A host without a microphone is the normal case this guards, so say it
+        // plainly instead of warning about a tap that was never possible.
+        if (status == kQuesterNoCaptureDevice)
+            qInfo() << "No Core Audio capture device; visualizing decoded audio instead";
+        else
+            qWarning() << "Failed to set up Core Audio Tap" << status;
         return;
     }
 
@@ -1536,8 +1547,71 @@ OSStatus CoreAudioInput::audioTapCallback(void *inClientData, AudioUnitRenderAct
     return noErr;
 }
 
+// Quester's rule for hardware taps is the same on every platform: look for a
+// capture source first, and when the host has none, do not build a tap at all.
+// On Core Audio this is more than tidiness.  An AUHAL instance sits on the
+// default *output* device until CurrentDevice says otherwise, so the EnableIO
+// writes in setupAudioTap() land on the device carrying playback.  A machine
+// with no microphone gains nothing from that unit and can lose its sound: with
+// the output scope disabled the app keeps running, keeps counting frames, and
+// stays silent.
+[[maybe_unused]] static auto coreAudioCaptureDevice(AudioDeviceID *deviceOut) -> bool
+{
+    AudioObjectPropertyAddress address = {
+        kAudioHardwarePropertyDefaultInputDevice,
+        kAudioObjectPropertyScopeGlobal,
+        kAudioObjectPropertyElementMain
+    };
+    AudioDeviceID device = kAudioObjectUnknown;
+    UInt32 size = sizeof(device);
+    if (AudioObjectGetPropertyData(kAudioObjectSystemObject, &address, 0, nullptr, &size, &device) != noErr)
+        return false;
+    if (device == kAudioObjectUnknown)
+        return false;
+
+    // A device can be registered without ever having an input side; require a
+    // capture stream before believing it.
+    AudioObjectPropertyAddress streams = {
+        kAudioDevicePropertyStreams,
+        kAudioObjectPropertyScopeInput,
+        kAudioObjectPropertyElementMain
+    };
+    UInt32 count = 0;
+    UInt32 streamSize = sizeof(count);
+    if (AudioObjectGetPropertyData(device, &streams, 0, nullptr, &streamSize, &count) != noErr)
+        return false;
+    if (count == 0)
+        return false;
+
+    if (deviceOut)
+        *deviceOut = device;
+    return true;
+}
+
+// The device carrying playback right now; on a combo codec this is the same
+// hardware as the capture device.
+[[maybe_unused]] static auto coreAudioOutputDevice() -> AudioDeviceID
+{
+    AudioObjectPropertyAddress address = {
+        kAudioHardwarePropertyDefaultOutputDevice,
+        kAudioObjectPropertyScopeGlobal,
+        kAudioObjectPropertyElementMain
+    };
+    AudioDeviceID device = kAudioObjectUnknown;
+    UInt32 size = sizeof(device);
+    if (AudioObjectGetPropertyData(kAudioObjectSystemObject, &address, 0, nullptr, &size, &device) != noErr)
+        return kAudioObjectUnknown;
+    return device;
+}
+
 OSStatus CoreAudioInput::setupAudioTap()
 {
+    // Nothing to capture: return before creating a unit or writing a single
+    // property, so the visualizer falls back to decoding with playback intact.
+    AudioDeviceID inputDevice = kAudioObjectUnknown;
+    if (!coreAudioCaptureDevice(&inputDevice))
+        return kQuesterNoCaptureDevice;
+
     // Find the HALOutput Audio Unit (AUHAL). RemoteIO is iOS-only and is not
     // declared in the macOS SDK; AUHAL is the macOS hardware input/output unit.
     AudioComponentDescription desc;
@@ -1561,39 +1635,34 @@ OSStatus CoreAudioInput::setupAudioTap()
         return status;
     }
 
-    // AUHAL presents output on element 0 and input on element 1; only the
-    // input side is used here
-    UInt32 one = 1;
-    UInt32 zero = 0;
-    status = AudioUnitSetProperty(m_remoteIOUnit, kAudioOutputUnitProperty_EnableIO, kAudioUnitScope_Output, 0, &zero, sizeof(zero));
+    // Bind the capture device before any EnableIO: until this call the unit is
+    // attached to the default output device, and an EnableIO write there would
+    // disable the path playback travels down.
+    status = AudioUnitSetProperty(m_remoteIOUnit, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 0, &inputDevice, sizeof(inputDevice));
     if (status != noErr) {
-        qWarning() << "Failed to disable output on HALOutput unit";
+        qWarning() << "Failed to select capture device for HALOutput unit";
         cleanupAudioTap();
         return status;
+    }
+
+    // AUHAL presents output on element 0 and input on element 1, and only the
+    // input side is used here.  Making the unit output-less is an optimisation,
+    // so skip it whenever capture and playback are the same hardware: that write
+    // is exactly what would silence the user.
+    UInt32 one = 1;
+    UInt32 zero = 0;
+    if (inputDevice != coreAudioOutputDevice()) {
+        status = AudioUnitSetProperty(m_remoteIOUnit, kAudioOutputUnitProperty_EnableIO, kAudioUnitScope_Output, 0, &zero, sizeof(zero));
+        if (status != noErr) {
+            qWarning() << "Failed to disable output on HALOutput unit";
+            cleanupAudioTap();
+            return status;
+        }
     }
 
     status = AudioUnitSetProperty(m_remoteIOUnit, kAudioOutputUnitProperty_EnableIO, kAudioUnitScope_Input, 1, &one, sizeof(one));
     if (status != noErr) {
         qWarning() << "Failed to enable input on HALOutput unit";
-        cleanupAudioTap();
-        return status;
-    }
-
-    // Bind the unit to the default input device; without this AUHAL attaches
-    // to the default device, which may not have an input side
-    AudioDeviceID inputDevice = kAudioObjectUnknown;
-    UInt32 deviceIdSize = sizeof(inputDevice);
-    const AudioObjectPropertyAddress deviceAddress = {
-        kAudioHardwarePropertyDefaultInputDevice,
-        kAudioObjectPropertyScopeGlobal,
-        kAudioObjectPropertyElementMain
-    };
-    status = AudioObjectGetPropertyData(kAudioObjectSystemObject, &deviceAddress, 0, nullptr, &deviceIdSize, &inputDevice);
-    if (status == noErr && inputDevice != kAudioObjectUnknown) {
-        status = AudioUnitSetProperty(m_remoteIOUnit, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 0, &inputDevice, sizeof(inputDevice));
-    }
-    if (status != noErr) {
-        qWarning() << "Failed to select default input device for HALOutput unit";
         cleanupAudioTap();
         return status;
     }
