@@ -70,7 +70,7 @@ Kirigami.ApplicationWindow {
     // Kirigami's automatic mobile toolbar is hidden on Android: it paints its
     // title/handle with its own Header color set (invisible over the wallpaper
     // theme) but still reserves its height above every page. The pages use a
-    // custom title bar instead (see androidHeaderComponent below).
+    // custom title bar instead (see appHeaderComponent below).
     pageStack.globalToolBar.style: Qt.platform.os === "android" ? Kirigami.ApplicationHeaderStyle.None : Kirigami.ApplicationHeaderStyle.Auto
 
     // NOTE: Kirigami.Theme cannot be overridden reliably from QML: the
@@ -629,10 +629,10 @@ Kirigami.ApplicationWindow {
         visible: scanProgressBar.visible
     }
 
-    // One entry of the Android drawer menu. Explicitly colored because
-    // Kirigami's own drawer items use the style theme (black text) and would
-    // disappear on the dark wallpaper background.
-    component AndroidDrawerEntry: ItemDelegate {
+    // One drawer entry, on every platform. Explicitly colored because Kirigami's
+    // own drawer items paint icon and label from the style theme (stock Material
+    // colors), which disappears on the dark wallpaper background.
+    component DrawerEntry: ItemDelegate {
         id: drawerEntry
         required property string glyph
         required property string breezeName
@@ -684,17 +684,18 @@ Kirigami.ApplicationWindow {
         ToolTip.text: tip
     }
 
-    // === ANDROID TITLE BAR ===
-    // The phone header is custom: Kirigami's automatic mobile toolbar paints
-    // its title/icons from the style's Header color set (derived from the
-    // stock Material colors, not from our wallpaper palette), which left the
-    // title and the drawer handle invisible. This header also hosts the page
-    // actions as icon-only buttons next to the drawer and the app name.
+    // === HEADER (all platforms) ===
+    // One header everywhere, taken from the phone: Kirigami's automatic toolbar
+    // paints its title/icons from the style's Header color set (derived from the
+    // stock Material colors, not from our palette), which left the title and the
+    // drawer handle invisible, and it cannot be laid out per screen size.  This
+    // header hosts the page actions as icon-only buttons next to the drawer
+    // handle and the app name, and the library filter inline when there is room.
     Component {
-        id: androidHeaderComponent
+        id: appHeaderComponent
 
         Item {
-            id: androidHeader
+            id: appHeader
             readonly property real safeTop: SafeArea.margins.top
             implicitHeight: 56 + safeTop
             height: implicitHeight
@@ -706,7 +707,7 @@ Kirigami.ApplicationWindow {
 
             RowLayout {
                 anchors.fill: parent
-                anchors.topMargin: androidHeader.safeTop
+                anchors.topMargin: appHeader.safeTop
                 anchors.leftMargin: 4
                 anchors.rightMargin: 4
                 spacing: 0
@@ -764,8 +765,29 @@ Kirigami.ApplicationWindow {
                     ToolTip.visible: hovered
                     ToolTip.text: qsTr("Artists view")
                 }
+                // Library filter.  A text field is only useful when it is wide
+                // enough to read, so it is inline from 500 px up and a popup
+                // below that (the popup is also what the phone gets).
+                Kirigami.SearchField {
+                    id: libraryFilterField
+                    visible: coverFlow.state === "libraryView" && window.width >= 500
+                    Layout.preferredWidth: 220
+                    Layout.rightMargin: 4
+                    placeholderText: qsTr("Filter current view…")
+                    text: coverFlow.libraryFilter
+                    onTextChanged: {
+                        if (text !== coverFlow.libraryFilter)
+                            coverFlow.libraryFilter = text
+                        filterDebounce.restart()
+                    }
+                    Timer {
+                        id: filterDebounce
+                        interval: 300
+                        onTriggered: coverFlow.refreshLibraryModeData()
+                    }
+                }
                 ToolButton {
-                    visible: coverFlow.state === "libraryView"
+                    visible: coverFlow.state === "libraryView" && window.width < 500
                     Layout.preferredWidth: 38
                     Layout.preferredHeight: 40
                     flat: true
@@ -792,68 +814,60 @@ Kirigami.ApplicationWindow {
 
     // === GLOBAL DRAWER ===
     globalDrawer: Kirigami.GlobalDrawer {
-        // Kirigami >= 6.21 turns a "menu" drawer into a menu mode that
-        // disables the drawer and renders stock entries with the style's
-        // light-theme colors (invisible here). Android keeps a regular drawer
-        // with explicit, wallpaper-themed entries.
-        // Menu mode also paints the stock entries with the style's light-theme
-        // colors, which with no platform theme means invisible; keep a regular
-        // drawer here, exactly as on Android.
-        isMenu: Qt.platform.os !== "android" && !noPlatformTheme
+        // Kirigami >= 6.21 turns a "menu" drawer into a menu mode that disables
+        // the drawer and renders its stock entries with the style's own colors,
+        // which with no platform theme means invisible.  Same on PureDarwin,
+        // where there is a compositor but no KDE platform theme plugin.  One
+        // drawer everywhere: a regular drawer whose entries we paint.
+        isMenu: false
         // With menu mode off there is no menu bar to reach these actions through,
         // and the app hides the swipe handle: the drawer becomes unreachable.
         // Show the handle whenever the platform gives us no menu integration.
         handleVisible: noPlatformTheme
         background: Rectangle { color: themeViewBackgroundColor }
 
-        // Desktop entries. On Android these are hidden: the same actions are
-        // rendered by the custom topContent list below with explicit colors.
-        actions: [
-            Kirigami.Action { icon.name: "view-refresh"; text: qsTr("Refresh Library"); visible: Qt.platform.os !== "android"; onTriggered: libraryScanner.rescanAll() },
-            Kirigami.Action { icon.name: "document-open-folder"; text: qsTr("Library"); visible: Qt.platform.os !== "android"; onTriggered: coverFlow.goView("libraryView") },
-            Kirigami.Action { icon.name: "media-optical-audio"; text: qsTr("Album Roulette"); visible: Qt.platform.os !== "android"; onTriggered: spinAlbumRoulette() },
-            Kirigami.Action { icon.name: "view-statistics"; text: qsTr("Wrapped"); visible: Qt.platform.os !== "android"; onTriggered: coverFlow.goView("wrappedView") },
-            Kirigami.Action { icon.name: "configure"; text: qsTr("Settings"); visible: Qt.platform.os !== "android"; onTriggered: coverFlow.goView("settingsView") }
-        ]
+        // The entries are the ones below, not Kirigami's stock action items: the
+        // stock item paints icon and label from the style's theme, which is the
+        // same problem menu mode had.
+        actions: []
 
         topContent: [
             ColumnLayout {
-                visible: Qt.platform.os === "android"
                 spacing: 0
                 Layout.fillWidth: true
 
-                AndroidDrawerEntry {
+                DrawerEntry {
                     glyph: "refresh"
                     breezeName: "view-refresh"
                     labelText: qsTr("Refresh Library")
                     onClicked: { window.globalDrawer.close(); libraryScanner.rescanAll() }
                 }
-                AndroidDrawerEntry {
+                DrawerEntry {
                     glyph: "library_music"
                     breezeName: "document-open-folder"
                     labelText: qsTr("Library")
                     onClicked: { window.globalDrawer.close(); coverFlow.goView("libraryView") }
                 }
-                AndroidDrawerEntry {
+                DrawerEntry {
                     glyph: "album"
                     breezeName: "media-optical-audio"
                     labelText: qsTr("Album Roulette")
                     onClicked: { window.globalDrawer.close(); spinAlbumRoulette() }
                 }
-                AndroidDrawerEntry {
+                DrawerEntry {
                     glyph: "bar_chart"
                     breezeName: "view-statistics"
                     labelText: qsTr("Wrapped")
                     onClicked: { window.globalDrawer.close(); coverFlow.goView("wrappedView") }
                 }
                 // The phone footer is too narrow for shuffle/repeat buttons
-                AndroidDrawerEntry {
+                DrawerEntry {
                     glyph: "shuffle"
                     breezeName: "media-playlist-shuffle"
                     labelText: QueueManager.shuffle ? qsTr("Shuffle: On") : qsTr("Shuffle: Off")
                     onClicked: { window.globalDrawer.close(); QueueManager.setShuffle(!QueueManager.shuffle) }
                 }
-                AndroidDrawerEntry {
+                DrawerEntry {
                     glyph: QueueManager.loopMode === 2 ? "repeat_one" : "repeat"
                     breezeName: QueueManager.loopMode === 2 ? "media-playlist-repeat-song" : "media-playlist-repeat"
                     labelText: QueueManager.loopMode === 0 ? qsTr("Repeat: Off") : (QueueManager.loopMode === 1 ? qsTr("Repeat: All") : qsTr("Repeat: One"))
@@ -864,7 +878,7 @@ Kirigami.ApplicationWindow {
                         else QueueManager.setLoopMode(0)
                     }
                 }
-                AndroidDrawerEntry {
+                DrawerEntry {
                     glyph: "settings"
                     breezeName: "configure"
                     labelText: qsTr("Settings")
@@ -874,8 +888,8 @@ Kirigami.ApplicationWindow {
         ]
     }
 
-    // Search entry for the phone (the desktop Filter action lives in the
-    // page toolbar, which is hidden on Android).
+    // Search entry for narrow windows (the header inlines the field from 500 px
+    // up; below that there is only room for the button).
     Popup {
         id: mobileFilterPopup
         parent: Overlay.overlay
@@ -924,56 +938,19 @@ Kirigami.ApplicationWindow {
 
         title: qsTr("Quester")
 
-        // On Android replace Kirigami's automatic mobile header. Its title
-        // and drawer handle take their colors from the style's own Material
-        // palette and rendered invisible over the wallpaper background; the
-        // custom header above also hosts the page actions as icon-only
-        // buttons next to the drawer and the app name.
-        globalToolBarStyle: Qt.platform.os === "android" ? Kirigami.ApplicationHeaderStyle.None : Kirigami.ApplicationHeaderStyle.ToolBar
+        // One header on every platform.  Kirigami's automatic toolbar takes its
+        // title and icons from the style's Header color set (the stock Material
+        // colors, not our palette) and cannot be laid out per screen size, so the
+        // custom header above - drawer handle, app name, view modes, filter - is
+        // the standard chrome, and the page actions live in it.
+        globalToolBarStyle: Kirigami.ApplicationHeaderStyle.None
         header: Loader {
-            active: Qt.platform.os === "android"
-            sourceComponent: androidHeaderComponent
+            sourceComponent: appHeaderComponent
             height: item ? item.implicitHeight : 0
         }
-
-        // Kirigami renders Page.actions in the desktop header toolbar; on
-        // Android they are icon-only buttons in the custom title bar and the
-        // page action list stays empty (a non-empty list would also add the
-        // Material bottom action bar on mobile).
-        property list<Kirigami.Action> desktopActions: [
-            Kirigami.Action { text: qsTr("Tracks View"); icon.name: "view-media-track"; visible: Qt.platform.os !== "android" && coverFlow.state === "libraryView"; checked: coverFlow.viewMode === "tracks"; onTriggered: coverFlow.viewMode = "tracks" },
-            Kirigami.Action { text: qsTr("Grid View"); icon.name: "view-list-icons"; visible: Qt.platform.os !== "android" && coverFlow.state === "libraryView"; checked: coverFlow.viewMode === "grid"; onTriggered: coverFlow.viewMode = "grid" },
-            Kirigami.Action { text: qsTr("Artists View"); icon.name: "view-media-artist"; visible: Qt.platform.os !== "android" && coverFlow.state === "libraryView"; checked: coverFlow.viewMode === "artists"; onTriggered: coverFlow.viewMode = "artists" },
-            Kirigami.Action {
-                text: qsTr("Filter")
-                icon.name: "edit-find"
-                visible: Qt.platform.os !== "android" && coverFlow.state === "libraryView"
-                displayComponent: Kirigami.SearchField {
-                    id: libraryFilterField
-                    Layout.preferredWidth: 220
-                    placeholderText: qsTr("Filter current view…")
-                    text: coverFlow.libraryFilter
-                    onTextChanged: {
-                        if (text !== coverFlow.libraryFilter)
-                            coverFlow.libraryFilter = text
-                        filterDebounce.restart()
-                    }
-                    Timer {
-                        id: filterDebounce
-                        interval: 300
-                        onTriggered: coverFlow.refreshLibraryModeData()
-                    }
-                }
-            },
-            Kirigami.Action {
-                text: qsTr("Playlists")
-                icon.name: "view-media-playlist"
-                visible: Qt.platform.os !== "android" && (coverFlow.state === "queueView" || coverFlow.state === "visualizerView")
-                onTriggered: coverFlow.openPlaylists()
-            }
-
-        ]
-        actions: Qt.platform.os === "android" ? [] : desktopActions
+        // A non-empty page action list would also add the Material bottom action
+        // bar on mobile; the header hosts the actions instead.
+        actions: []
 
         footer: Item {
             id: bottomControls
