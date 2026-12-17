@@ -40,6 +40,7 @@
 #include <CoreFoundation/CoreFoundation.h>
 
 #include <climits>
+#include <cstdint>
 #include <ctime>
 #include <fcntl.h>
 #include <pwd.h>
@@ -49,12 +50,21 @@
 #if __has_include(<notify.h>)
 #include <notify.h>
 #else
-// PureDarwin's libsystem_notify header is not on every SDK include path; the
-// symbols are in libsystem, which everything links.
+// PureDarwin ships no <notify.h> (only <mach/notify.h>, a different API), but its
+// libsystem_notify.dylib does export these, so re-declare what we call.
+//
+// The state argument is uint64_t, not int, and that is a measured fact about a
+// header we do not have: a canary probe on the guest prefilled 16 bytes with
+// 0xAA, called notify_get_state, and eight of them came back changed.  Declaring
+// int * compiles and seems to work while writing four bytes past the local, which
+// is the bug this fallback carried until 1.7.1.  It agrees with Apple's own
+// notify.h - "uint32_t notify_get_state(int token, uint64_t *state64)" - so the
+// same type is right on both sides, and were an SDK to disagree we would get a
+// compile error rather than stack corruption.
 extern "C" {
 uint32_t notify_register_file_descriptor(const char *name, int *notify_fd, int flags, int *out_token);
 uint32_t notify_cancel(int token);
-uint32_t notify_get_state(int token, int *state);
+uint32_t notify_get_state(int token, uint64_t *state);
 }
 #endif
 
@@ -370,8 +380,12 @@ public:
         connect(m_notifier, &QSocketNotifier::activated, this, [this, fd]() {
             uint64_t dummy = 0;
             ::read(fd, &dummy, sizeof(dummy)); // never loop: the fd can stay readable
-            int state = 0;
-            notify_get_state(m_token, &state); // acknowledge, or no further posts arrive
+            // The acknowledgement named in the comment above.  Its state argument is
+            // uint64_t on both sides: Apple's notify.h declares it so, and a canary
+            // probe showed PureDarwin's libnotify writes eight bytes through the
+            // pointer even though it ships no header to say so.
+            uint64_t state = 0;
+            notify_get_state(m_token, &state);
             emit mightHaveChanged();
         });
 
