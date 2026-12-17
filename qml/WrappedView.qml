@@ -3,6 +3,7 @@ import QtQuick.Controls
 import QtQuick.Controls.Material
 import QtQuick.Layouts
 import net.helltop.quester 1.0
+import QtQuick.Controls.impl
 import org.kde.kirigami as Kirigami
 
 Kirigami.ScrollablePage {
@@ -120,11 +121,15 @@ Kirigami.ScrollablePage {
             visible: artThumb.artUrl === "" && artThumb.artistName === "alt-J"
         }
         
-        Kirigami.Icon {
+        // Style icon label, not Kirigami.Icon: only QQuickIconImage applies a
+        // tint, so the placeholder would otherwise sit at the artwork's own
+        // currentColor (#232629) and vanish on the dark Wrapped cards.
+        IconLabel {
             anchors.centerIn: parent
-            width: parent.width * 0.5
-            height: width
-            source: "audio-x-generic"
+            icon.name: "audio-x-generic"
+            icon.color: root.textColor
+            icon.width: parent.width * 0.5
+            icon.height: icon.width
             visible: artThumb.artUrl === "" && artThumb.artistName !== "alt-J"
             opacity: 0.4
         }

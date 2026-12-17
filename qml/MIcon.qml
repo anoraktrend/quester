@@ -1,9 +1,18 @@
 import QtQuick
+import QtQuick.Controls.impl
 import org.kde.kirigami as Kirigami
 
 // App icon: on Android renders a Material Symbols glyph (ligature name in
-// `glyph`, font bundled in the APK) for the Material You look; elsewhere
-// falls back to the Breeze icon theme via `breezeName`.
+// `glyph`, font bundled in the APK) for the Material You look; elsewhere draws
+// the bundled Breeze symbolic theme through the style's own icon label.
+//
+// The label has to be the style's: `color` is only honoured as a tint by
+// QQuickIconImage, which is what IconLabel paints with. Kirigami.Icon ignores
+// `color` when no platform theme plugin is loaded - measured on PureDarwin and
+// offscreen: the glyph came out at the artwork's hardcoded currentColor
+// (#232629) whatever the caller asked for, so the play button drew a black
+// triangle on its accent disc. The symbolic artwork is single-colour
+// currentColor, which is exactly what the tint path needs.
 Item {
     id: root
 
@@ -17,13 +26,14 @@ Item {
     implicitWidth: size
     implicitHeight: size
 
-    Kirigami.Icon {
+    IconLabel {
         anchors.centerIn: parent
         visible: !root.useFont
-        source: root.breezeName
-        width: root.size
-        height: root.size
-        color: root.color
+        icon.name: root.breezeName
+        icon.color: root.color
+        icon.width: root.size
+        icon.height: root.size
+        spacing: 0
     }
 
     Text {

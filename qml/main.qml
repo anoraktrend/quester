@@ -781,7 +781,7 @@ Kirigami.ApplicationWindow {
                     Layout.preferredWidth: 38
                     Layout.preferredHeight: 40
                     flat: true
-                    contentItem: MIcon { glyph: "playlist_play"; breezeName: "playlist-editor"; size: 22; color: window.themeTextColor }
+                    contentItem: MIcon { glyph: "playlist_play"; breezeName: "view-media-playlist"; size: 22; color: window.themeTextColor }
                     onClicked: coverFlow.openPlaylists()
                     ToolTip.visible: hovered
                     ToolTip.text: qsTr("Playlists")
@@ -967,7 +967,7 @@ Kirigami.ApplicationWindow {
             },
             Kirigami.Action {
                 text: qsTr("Playlists")
-                icon.name: "playlist-editor"
+                icon.name: "view-media-playlist"
                 visible: Qt.platform.os !== "android" && (coverFlow.state === "queueView" || coverFlow.state === "visualizerView")
                 onTriggered: coverFlow.openPlaylists()
             }

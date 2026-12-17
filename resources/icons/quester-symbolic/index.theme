@@ -1,0 +1,11 @@
+[Icon Theme]
+Name=quester-symbolic
+Comment=Breeze symbolic icons bundled with Quester
+Directories=scalable/actions
+
+[scalable/actions]
+Context=Actions
+Size=22
+MinSize=8
+MaxSize=512
+Type=Scalable

@@ -335,6 +335,23 @@ else()
     target_sources(quester PRIVATE src/theming/systemtheme_stub.cpp)
 endif()
 
+# Bundled icon theme (see tools/make-symbolic-theme.py, which generates it from the
+# pinned vendor/breeze-icons submodule).  QIconLoader needs real files - a theme
+# packed into the .qrc is not found, measured with a probe - so it ships as a
+# directory: installed next to the binary, into the .app bundle, into the APK
+# assets, and named at compile time so a build tree works without installing.
+set(QUESTER_ICON_THEME "quester-symbolic")
+set(QUESTER_ICON_THEME_DIR "${CMAKE_CURRENT_SOURCE_DIR}/resources/icons/${QUESTER_ICON_THEME}")
+if(NOT EXISTS "${QUESTER_ICON_THEME_DIR}/index.theme")
+    message(WARNING
+        "resources/icons/${QUESTER_ICON_THEME} is missing - run "
+        "python3 tools/make-symbolic-theme.py, or the UI comes up without icons on "
+        "platforms that have no system icon theme")
+endif()
+target_compile_definitions(quester PRIVATE
+    QUESTER_ICON_THEME="${QUESTER_ICON_THEME}"
+    QUESTER_BUNDLED_ICON_DIR="${CMAKE_CURRENT_SOURCE_DIR}/resources/icons")
+
 # System tray: desktop only.  KStatusNotifierItem is a Linux-only KF6 frame-
 # work (the find_package above is Linux-only too), so Apple/Android use no
 # tray rather than failing to compile trayicon.cpp.
@@ -532,6 +549,10 @@ elseif(NOT APPLE)
         DESTINATION ${KDE_INSTALL_DATADIR}/Quester/presets
     )
 
+    install(DIRECTORY ${QUESTER_ICON_THEME_DIR}
+        DESTINATION ${KDE_INSTALL_DATAROOTDIR}/icons
+    )
+
     install(DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/presets/visualizerGradients/
         DESTINATION /etc/xdg/Quester/presets
     )
@@ -574,6 +595,13 @@ elseif(APPLE)
 
     install(DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}/presets/visualizerGradients/
         DESTINATION ${CMAKE_INSTALL_PREFIX}/Quester.app/Contents/Resources/presets
+    )
+
+    # main.cpp adds Contents/Resources/icons to the theme search path, so the
+    # bundled theme has to be inside the bundle: PureDarwin has no system icon
+    # theme, and without this the chrome comes up without glyphs.
+    install(DIRECTORY ${QUESTER_ICON_THEME_DIR}
+        DESTINATION ${CMAKE_INSTALL_PREFIX}/Quester.app/Contents/Resources/icons
     )
 
     if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/resources/Quester.icns)
