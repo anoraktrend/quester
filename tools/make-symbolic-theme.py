@@ -59,7 +59,6 @@ ICONS = [
     ("media-skip-forward", ("actions",)),  # footer next
     ("media-skip-backward", ("actions",)),  # footer previous
     ("media-playlist-shuffle", ("actions",)),  # header + drawer toggle
-    ("media-playlist-normal", ("actions",)),  # shuffle off state
     ("media-playlist-repeat", ("actions",)),  # repeat toggle
     ("media-playlist-repeat-song", ("actions",)),  # repeat-one mode
     # --- header + drawer chrome ---
@@ -69,7 +68,11 @@ ICONS = [
     ("edit-find", ("actions",)),  # search field
     ("overflow-menu", ("actions",)),  # Kirigami action overflow
     ("view-list-icons", ("actions",)),  # grid view
-    ("view-media-track", ("actions",)),  # track list view
+    # view-list-details, not view-media-track: Oxygen ships the latter only in
+    # simbolicActions/, which it lists under X-KDE-OptionalDirectories - a key Qt
+    # does not read - so the name would fall through Inherits=breeze and paint
+    # Breeze art instead of the user's theme.
+    ("view-list-details", ("actions",)),  # track list view
     ("view-media-artist", ("actions",)),  # artist view
     ("view-media-playlist", ("actions",)),  # playlists (was: playlist-editor)
     ("view-statistics", ("actions",)),  # Wrapped

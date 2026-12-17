@@ -285,6 +285,8 @@ qt_add_executable(quester
     src/models/qplaylistmodel.cpp
     src/settingswrapper.cpp
     src/settingswrapper.h
+    src/theming/icontint.cpp
+    src/theming/icontint.h
     src/theming/materialpalette.cpp
     src/theming/materialpalette.h
     src/theming/systemtheme.cpp

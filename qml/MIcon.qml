@@ -30,7 +30,10 @@ Item {
         anchors.centerIn: parent
         visible: !root.useFont
         icon.name: root.breezeName
-        icon.color: root.color
+        // Tint only monochrome artwork (iconTint measures the resolved icon, see
+        // src/theming/icontint.h): the tint is a SourceIn fill over the whole alpha
+        // silhouette, so a duotone or colourful desktop icon would flatten into a disc.
+        icon.color: iconTint.tintsIcon(root.breezeName) ? root.color : "transparent"
         icon.width: root.size
         icon.height: root.size
         spacing: 0

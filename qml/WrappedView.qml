@@ -127,7 +127,7 @@ Kirigami.ScrollablePage {
         IconLabel {
             anchors.centerIn: parent
             icon.name: "audio-x-generic"
-            icon.color: root.textColor
+            icon.color: iconTint.tintsIcon("audio-x-generic") ? root.textColor : "transparent"
             icon.width: parent.width * 0.5
             icon.height: icon.width
             visible: artThumb.artUrl === "" && artThumb.artistName !== "alt-J"

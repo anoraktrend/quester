@@ -37,6 +37,7 @@
 #include <QQmlEngine>
 #include <QSettings>
 #include "settingswrapper.h"
+#include "theming/icontint.h"
 #include "theming/systemtheme.h"
 #include "theming/systemtheme_platform.h"
 #include "platform/androidwindow.h"
@@ -575,8 +576,13 @@ auto main(int argc, char *argv[]) -> int
         QIcon::setThemeSearchPaths(paths);
     }
     QIcon::setFallbackThemeName(QStringLiteral(QUESTER_ICON_THEME));
-    if (QIcon::themeName().isEmpty()
-        || !QIcon::hasThemeIcon(QStringLiteral("media-playback-start"))) {
+    // Escape hatch for users and for the tests: an explicit theme name wins over
+    // both the desktop theme and the bundled one.
+    const QByteArray forcedTheme = qgetenv("QUESTER_FORCE_ICON_THEME");
+    if (!forcedTheme.isEmpty()) {
+        QIcon::setThemeName(QString::fromLocal8Bit(forcedTheme));
+    } else if (QIcon::themeName().isEmpty()
+               || !QIcon::hasThemeIcon(QStringLiteral("media-playback-start"))) {
         QIcon::setThemeName(QStringLiteral(QUESTER_ICON_THEME));
     }
     // One line per start: on a platform where the chrome comes up without icons this
@@ -781,6 +787,10 @@ auto main(int argc, char *argv[]) -> int
     // Register SettingsWrapper
     qmlRegisterType<SettingsWrapper>("net.helltop.quester", 1, 0, "SettingsWrapper");
 
+    // Decides per icon whether our theme color may be painted over the artwork
+    // (see src/theming/icontint.h); outlives the engine that uses it.
+    IconTint iconTint;
+
     QQmlApplicationEngine engine;
     engine.addImageProvider(QStringLiteral("theme"), new ThemeImageProvider); // NOLINT(cppcoreguidelines-owning-memory)
     engine.addImageProvider(QStringLiteral("blur"), new BlurImageProvider); // NOLINT(cppcoreguidelines-owning-memory)
@@ -957,6 +967,16 @@ auto main(int argc, char *argv[]) -> int
     engine.rootContext()->setContextProperty(
         QStringLiteral("noPlatformTheme"),
         qEnvironmentVariableIsSet("QUESTER_NO_PLATFORM_THEME"));
+
+    // Whether `icon.color` may be set, measured from the artwork itself:
+    // QQuickIconImage fills the whole alpha silhouette with that color
+    // (CompositionMode_SourceIn), which is right for monochrome symbolic art and
+    // flattens a colorful or duotone desktop icon into a solid disc.  The theme
+    // name is not enough to tell the two apart, because a name a desktop theme
+    // does not answer falls through its Inherits chain: the chrome therefore uses
+    // names every theme ships as its own artwork, and only monochrome results -
+    // our bundled theme, or a fall-through - get tinted.
+    engine.rootContext()->setContextProperty(QStringLiteral("iconTint"), &iconTint);
 
     // Model context properties (aliased for QML compatibility)
     // Default music directory

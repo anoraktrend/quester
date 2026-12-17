@@ -553,12 +553,14 @@ Kirigami.ApplicationWindow {
                 Button {
                     text: qsTr("Spin again")
                     icon.name: "media-playlist-shuffle"
+                    icon.color: iconTint.tintsIcon("media-playlist-shuffle") ? palette.buttonText : "transparent"
                     onClicked: window.spinAlbumRoulette()
                 }
 
                 Button {
                     text: qsTr("Play album")
                     icon.name: "media-playback-start"
+                    icon.color: iconTint.tintsIcon("media-playback-start") ? palette.brightText : "transparent"
                     visible: rouletteHasAlbum
                     highlighted: true
                     onClicked: window.playRouletteAlbum()
@@ -627,6 +629,33 @@ Kirigami.ApplicationWindow {
         font.pixelSize: 12
         color: themeHighlightColor
         visible: scanProgressBar.visible
+    }
+
+    // One library view-mode button in the header.  The active mode is marked by a
+    // pill as well as by the icon colour: a colourful desktop icon keeps its own
+    // artwork (src/theming/icontint.h only tints monochrome art), so on Oxygen the
+    // colour alone would not say which mode is on.
+    component HeaderModeButton: ToolButton {
+        id: modeButton
+        required property string glyph
+        required property string breezeName
+        required property string mode
+        required property string tip
+        readonly property bool active: coverFlow.viewMode === mode
+        visible: coverFlow.state === "libraryView"
+        Layout.preferredWidth: 38
+        Layout.preferredHeight: 40
+        flat: true
+        contentItem: MIcon { glyph: modeButton.glyph; breezeName: modeButton.breezeName; size: 22; color: modeButton.active ? window.themeHighlightColor : window.themeTextColor }
+        background: Rectangle {
+            radius: 6
+            color: modeButton.active ? Qt.alpha(window.themeHighlightColor, 0.18) : "transparent"
+            border.width: modeButton.active ? 1 : 0
+            border.color: Qt.alpha(window.themeHighlightColor, 0.6)
+        }
+        onClicked: coverFlow.viewMode = modeButton.mode
+        ToolTip.visible: hovered
+        ToolTip.text: modeButton.tip
     }
 
     // One drawer entry, on every platform. Explicitly colored because Kirigami's
@@ -735,36 +764,9 @@ Kirigami.ApplicationWindow {
                 }
 
                 // Library view modes (icon-only)
-                ToolButton {
-                    visible: coverFlow.state === "libraryView"
-                    Layout.preferredWidth: 38
-                    Layout.preferredHeight: 40
-                    flat: true
-                    contentItem: MIcon { glyph: "view_list"; breezeName: "view-media-track"; size: 22; color: coverFlow.viewMode === "tracks" ? window.themeHighlightColor : window.themeTextColor }
-                    onClicked: coverFlow.viewMode = "tracks"
-                    ToolTip.visible: hovered
-                    ToolTip.text: qsTr("Tracks view")
-                }
-                ToolButton {
-                    visible: coverFlow.state === "libraryView"
-                    Layout.preferredWidth: 38
-                    Layout.preferredHeight: 40
-                    flat: true
-                    contentItem: MIcon { glyph: "grid_view"; breezeName: "view-list-icons"; size: 22; color: coverFlow.viewMode === "grid" ? window.themeHighlightColor : window.themeTextColor }
-                    onClicked: coverFlow.viewMode = "grid"
-                    ToolTip.visible: hovered
-                    ToolTip.text: qsTr("Grid view")
-                }
-                ToolButton {
-                    visible: coverFlow.state === "libraryView"
-                    Layout.preferredWidth: 38
-                    Layout.preferredHeight: 40
-                    flat: true
-                    contentItem: MIcon { glyph: "group"; breezeName: "view-media-artist"; size: 22; color: coverFlow.viewMode === "artists" ? window.themeHighlightColor : window.themeTextColor }
-                    onClicked: coverFlow.viewMode = "artists"
-                    ToolTip.visible: hovered
-                    ToolTip.text: qsTr("Artists view")
-                }
+                HeaderModeButton { glyph: "view_list"; breezeName: "view-list-details"; mode: "tracks"; tip: qsTr("Tracks view") }
+                HeaderModeButton { glyph: "grid_view"; breezeName: "view-list-icons"; mode: "grid"; tip: qsTr("Grid view") }
+                HeaderModeButton { glyph: "group"; breezeName: "view-media-artist"; mode: "artists"; tip: qsTr("Artists view") }
                 // Library filter.  A text field is only useful when it is wide
                 // enough to read, so it is inline from 500 px up and a popup
                 // below that (the popup is also what the phone gets).
@@ -1094,7 +1096,11 @@ Kirigami.ApplicationWindow {
                     spacing: Qt.platform.os === "android" ? 8 : 10 * controlScale
 
                     Button {
-                        contentItem: MIcon { glyph: "shuffle"; breezeName: QueueManager.shuffle ? "media-playlist-shuffle" : "media-playlist-normal"; size: 26 * controlScale * fontScale; color: QueueManager.shuffle ? themeHighlightColor : themeTextColor }
+                        contentItem: MIcon { glyph: "shuffle"; breezeName: "media-playlist-shuffle"; size: 26 * controlScale * fontScale; color: QueueManager.shuffle ? themeHighlightColor : themeTextColor }
+                        // One glyph for both states, distinguished by colour and weight: a
+                        // separate "shuffle off" name (media-playlist-normal) exists only in
+                        // Breeze, so a colourful desktop theme would answer with inherited art.
+                        opacity: QueueManager.shuffle ? 1 : 0.6
                         flat: true
                         visible: Qt.platform.os !== "android"
                         onClicked: QueueManager.setShuffle(!QueueManager.shuffle)
@@ -1398,6 +1404,7 @@ Kirigami.ApplicationWindow {
 
                         Button {
                             icon.name: "list-add"
+                            icon.color: iconTint.tintsIcon("list-add") ? palette.buttonText : "transparent"
                             flat: true
                             ToolTip.visible: hovered
                             ToolTip.text: qsTr("Add to Queue")
@@ -1948,6 +1955,7 @@ Kirigami.ApplicationWindow {
                             Button {
                                 text: qsTr("Save Queue")
                                 icon.name: "document-save"
+                                icon.color: iconTint.tintsIcon("document-save") ? palette.buttonText : "transparent"
                                 enabled: QueueManager.count > 0
                                 onClicked: savePlaylistDialog.open()
                             }
@@ -2381,6 +2389,7 @@ Kirigami.ApplicationWindow {
 
                     Button {
                         icon.name: "media-playback-start"
+                        icon.color: iconTint.tintsIcon("media-playback-start") ? palette.buttonText : "transparent"
                         text: qsTr("Play")
                         onClicked: {
                             if (albumDetailView.selectedAlbum)
