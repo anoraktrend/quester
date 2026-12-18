@@ -574,6 +574,17 @@ auto main(int argc, char *argv[]) -> int
                 paths << base;
             }
         }
+        // A theme can also travel *inside* a self-contained bundle instead of being
+        // staged out to a user directory: macdeployqt-style images keep it at
+        // Contents/Resources/icons, and a flat bundle keeps it next to the binary.
+        // Appended, so a system-installed theme still wins.
+        for (const QString &base : {QCoreApplication::applicationDirPath()
+                                        + QLatin1String("/../Resources/icons"),
+                                    QCoreApplication::applicationDirPath()}) {
+            if (!paths.contains(base) && QFileInfo::exists(base)) {
+                paths << base;
+            }
+        }
         QIcon::setThemeSearchPaths(paths);
     }
     QIcon::setFallbackThemeName(QStringLiteral(QUESTER_ICON_THEME));
