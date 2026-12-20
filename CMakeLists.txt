@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project("Quester" VERSION 1.7.2 LANGUAGES CXX)
+project("Quester" VERSION 1.7.3 LANGUAGES CXX)
 
 message(STATUS "Project: ${PROJECT_NAME} ${PROJECT_VERSION}")
 message(STATUS "Source dir: ${PROJECT_SOURCE_DIR}")
