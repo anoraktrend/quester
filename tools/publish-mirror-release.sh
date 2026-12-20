@@ -7,7 +7,8 @@
 #
 # Two things are uploaded per forge: the locally built PureDarwin .dmg, and every asset the
 # GitHub release has (linux glibc/musl tarballs, the macOS zip), pulled from GitHub and
-# pushed on.  ONLY=dmg or ONLY=ci narrows it to one of the two.
+# pushed on.  ONLY=dmg or ONLY=ci narrows it to one of the two.  FORGES= narrows which
+# mirrors are touched (default: codeberg forgejo).
 #
 # Credentials come from git's own credential store for each host, so no token is ever
 # written to disk here.  They reach curl through a config file on stdin (`curl -K -`)
@@ -23,6 +24,8 @@ NOTES=${2:?missing notes file}
 DMG=${3:?missing dmg path}
 VERSION=${TAG#v}
 ONLY=${ONLY:-all}
+# Which mirrors to touch.  Override for a single-forge retry: FORGES=forgejo.
+FORGES=${FORGES:-codeberg forgejo}
 # Both mirrors are Gitea-derived, so the range separator is "..." and the base has to be
 # the previous tag; fall back to an explicit PREV= when run outside the clone.
 PREV=${PREV:-$(git describe --tags --abbrev=0 "$TAG^" 2>/dev/null)}
@@ -48,15 +51,40 @@ token_for() {
     sed -n 's/^password=//p' | head -n 1
 }
 
+user_for() {
+  printf 'protocol=https\nhost=%s\n\n' "$1" |
+    GIT_TERMINAL_PROMPT=0 git credential fill 2>/dev/null |
+    sed -n 's/^username=//p' | head -n 1
+}
+
+# The stored secret is whatever the user approved: on Codeberg that is an API token, on this
+# Forgejo it is the account password.  Gitea-derived APIs accept a token in the `Authorization:
+# token` header but a password *only* as HTTP Basic, so a hardcoded token header 401s against a
+# password.  Try the token form once per host and remember the form that worked.
+declare -A AUTH_MODE=()
+declare -A USER_FOR=()
+
 # api <host> <token> <method> <path> [curl-extra-args...]
 api() {
   local host=$1 tok=$2 method=$3 path=$4; shift 4
-  local tok_cfg; tok_cfg=$(printf '%s' "$tok" | sed 's/\\/\\\\/g')
-  curl -sS -o "$RESP" -w '%{http_code}' -K - "$@" <<CFG
+  local tok_cfg auth mode=${AUTH_MODE[$host]:-token} code
+  tok_cfg=$(printf '%s' "$tok" | sed 's/\\/\\\\/g')
+  case $mode in
+    basic) auth="Authorization: Basic $(printf '%s' "${USER_FOR[$host]}:$tok_cfg" | base64 -w0)" ;;
+    *)     auth="Authorization: token $tok_cfg" ;;
+  esac
+  code=$(curl -sS -o "$RESP" -w '%{http_code}' -K - "$@" <<CFG
 url = "https://$host$path"
 request = "$method"
-header = "Authorization: token $tok_cfg"
+header = "$auth"
 CFG
+)
+  if [[ $code == 401 && $mode == token && -n ${USER_FOR[$host]:-} ]]; then
+    AUTH_MODE[$host]=basic
+    api "$host" "$tok" "$method" "$path" "$@"
+  else
+    printf '%s' "$code"
+  fi
 }
 
 release_payload() {
@@ -144,6 +172,7 @@ publish() {                       # publish <label> <host> <repo> <compare> <pd-
   local label=$1 host=$2 repo=$3 compare=$4 pdname=$5
   local tok rid name size
   tok=$(token_for "$host")
+  USER_FOR[$host]=$(user_for "$host")
   if [[ -z $tok ]]; then
     echo "!! $label: no live credential for $host - run: printf 'protocol=https\\nhost=$host\\n\\n' | git credential fill" >&2
     return 1
@@ -181,12 +210,26 @@ if [[ -z ${PREV:-} ]]; then
   exit 1
 fi
 command -v gh >/dev/null || { echo "!! gh is required to read the CI assets" >&2; exit 1; }
-echo "== mirroring $TAG (from $PREV), ONLY=$ONLY =="
+echo "== mirroring $TAG (from $PREV), ONLY=$ONLY FORGES=$FORGES =="
 
-publish "codeberg" codeberg.org "anoraktrend/quester" \
-  "https://codeberg.org/$CB_OWNER/quester/compare/$PREV...$TAG" \
-  "Quester-$VERSION-PureDarwin.dmg"
-
-publish "forgejo" "$FJ_HOST" "lucy/quester" \
-  "https://$FJ_HOST/$FJ_OWNER/quester/compare/$PREV...$TAG" \
-  "quester-v$VERSION-puredarwin-x86_64.dmg"
+# Both publishes are idempotent (ensure_release looks up by tag, ensure_asset compares name+size),
+# but a mirror is allowed to be down or rate-limiting while the other is fine - Codeberg throws
+# intermittent HTTP 504s - so which forges to touch is selectable.  A skipped forge is not an error;
+# a failed one is, so the exit status still reflects whether anything actually broke.
+rc=0
+for forge in $FORGES; do
+  case "$forge" in
+    codeberg)
+      publish "codeberg" codeberg.org "anoraktrend/quester" \
+        "https://codeberg.org/$CB_OWNER/quester/compare/$PREV...$TAG" \
+        "Quester-$VERSION-PureDarwin.dmg" || rc=1
+      ;;
+    forgejo)
+      publish "forgejo" "$FJ_HOST" "lucy/quester" \
+        "https://$FJ_HOST/$FJ_OWNER/quester/compare/$PREV...$TAG" \
+        "quester-v$VERSION-puredarwin-x86_64.dmg" || rc=1
+      ;;
+    *) echo "!! unknown forge: $forge (want: codeberg forgejo)" >&2; rc=1 ;;
+  esac
+done
+exit $rc
